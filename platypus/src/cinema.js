@@ -415,6 +415,15 @@ export function createCinema(THREE, { camera, canvas, rig, audio, setTimeScale, 
   // ---------------- sequences ----------------
   const seq = { on: false, steps: null, i: 0, wait: 0, until: null, o: null, blocked: false };
   let skipOn = false, skipHold = 0, skipBusy = false, skipShown = -1;
+  // the hold is counted in WALL-CLOCK time (a slow phone's clamped frame dt made 0.9 s take several seconds), and a
+  // quick tap arms the pill instead: "tap again to skip" (children tap, they do not hold)
+  let skipWall = 0, skipArmT = 0, skipLabel = "";
+  const wallNow = () => (typeof performance !== "undefined" ? performance.now() : Date.now()) / 1000;
+  function paintSkipLabel() {
+    const t = skipArmT > wallNow() ? "tap again to skip" : skipLabel;
+    if (skipLab.textContent !== t) skipLab.textContent = t;
+    skipEl.classList.toggle("armed", skipArmT > wallNow());
+  }
   // steps: array, run in order. Each is a function (called), a number (wait seconds) or ONE of:
   //   { shot: spec }                     blocks for spec.dur (add hold: false to let the next step start at once)
   //   { wait: s }   { call: fn }   { until: () => bool, max: s }
@@ -430,7 +439,9 @@ export function createCinema(THREE, { camera, canvas, rig, audio, setTimeScale, 
     o = o || {};
     seq.on = true; seq.steps = steps; seq.i = 0; seq.wait = 0; seq.until = null; seq.o = o; seq.blocked = false;
     skipOn = o.skippable !== false; skipHold = 0; skipBusy = false;
-    skipLab.textContent = document.body.classList.contains("touch") ? "hold to skip" : "hold Enter to skip";
+    skipLabel = document.body.classList.contains("touch") ? "hold to skip" : "hold Enter to skip";
+    skipArmT = 0; skipWall = wallNow();
+    paintSkipLabel();
     skipEl.classList.toggle("on", skipOn);
     takeCam();
     if (o.bars !== false) letterbox(true);
@@ -495,6 +506,13 @@ export function createCinema(THREE, { camera, canvas, rig, audio, setTimeScale, 
   }
   // engine: call when the skip control is pressed in one go (debug / tests)
   function skip() { doSkip(); }
+  // a short tap on the pill: the first arms it for 2.5 s, the second skips
+  function tapSkip() {
+    if (!seq.on || !skipOn || skipBusy) return;
+    if (skipArmT > wallNow()) { skipArmT = 0; doSkip(); return; }
+    skipArmT = wallNow() + 2.5;
+    paintSkipLabel();
+  }
 
   // ---------------- per frame (real dt) ----------------
   function update(dt, skipHeld) {
@@ -526,7 +544,10 @@ export function createCinema(THREE, { camera, canvas, rig, audio, setTimeScale, 
 
     if (seq.on) {
       if (skipOn && !skipBusy) {
-        skipHold = skipHeld ? skipHold + dt : Math.max(0, skipHold - dt * 2.5);
+        const w = wallNow(), wd = Math.min(0.25, Math.max(0, w - skipWall));
+        skipWall = w;
+        skipHold = skipHeld ? skipHold + wd : Math.max(0, skipHold - wd * 2.5);
+        if (skipArmT && (skipArmT <= w) === skipEl.classList.contains("armed")) { if (skipArmT <= w) skipArmT = 0; paintSkipLabel(); }
         const q = Math.round(sat(skipHold / 0.9) * 30) / 30;
         if (q !== skipShown) { skipShown = q; skipRing.style.setProperty("--p", q); }
         if (skipHold >= 0.9) doSkip();
@@ -578,7 +599,7 @@ export function createCinema(THREE, { camera, canvas, rig, audio, setTimeScale, 
   return {
     update, reset, after,
     fade, letterbox, tint, titleCard, endCard, dayCard, caption,
-    eye, shot, releaseCamera, shake, play, skip,
+    eye, shot, releaseCamera, shake, play, skip, tapSkip,
     slowMo(scale, ramp) { setTimeScale(scale, ramp || 0); },
     get playing() { return seq.on; },
     get hasCamera() { return hasCam; },

@@ -2,7 +2,7 @@
 //   node tools/playtest-online.cjs            everything
 //   node tools/playtest-online.cjs --only=offline|names|timer|migrate|notdeployed|online|hard
 // The server is the OofWorld relay (OofCubes worker, /api/platypus/*), mocked here; "notdeployed" = it answers 404.
-// Covers: 13 circles and their layouts; the name rules (60 bad / 60 good + more) and JS/SQL fold parity; the name
+// Covers: 17 circles and their layouts (LEVELS4.md A2); the name rules (60 bad / 60 good + more) and JS/SQL fold parity; the name
 // dialog offline; the run timer (start, pause on blur, PB, practice runs); old saves loading; the boards offline
 // ("coming soon", no fetch at all); then online against a MOCKED Supabase (page.setRequestInterception): claim,
 // taken, rude from the server, rename keeps the old name reserved, start_run / submit_time with rank, implausible,
@@ -126,7 +126,7 @@ function createMock(names) {
     rename_player: rename,
     start_run(b) {
       const p = player(b.p_token, true);
-      if (!p || !(b.p_level >= 1 && b.p_level <= 13)) return { ok: false, reason: "invalid" };
+      if (!p || !(b.p_level >= 1 && b.p_level <= 17)) return { ok: false, reason: "invalid" };
       const id = uuid();
       M.runs.set(id, { player: p.id, level: b.p_level, hard: b.p_level === 4 && !!b.p_hard, at: Date.now(), used: false });
       return { ok: true, run: id };
@@ -327,7 +327,7 @@ function createMock(names) {
     if (want("offline")) {
       log("OFFLINE: circles, layouts, boards");
       const circles = await page.$$eval(".lvl", (b) => b.map((x) => ({ n: +x.dataset.n, cls: x.className, r: x.getBoundingClientRect() })));
-      check(circles.length === 13, "13 circles (" + circles.length + ")");
+      check(circles.length === 17, "17 circles (" + circles.length + ")");
       const c12 = await page.$eval("#lvl12", (e) => getComputedStyle(e).getPropertyValue("--glow").trim());
       check(/255, ?106, ?26/.test(c12), "circle 12 is lava orange (" + c12 + ")");
       const c13 = await page.$eval("#lvl13", (e) => getComputedStyle(e).getPropertyValue("--glow").trim());
@@ -343,10 +343,10 @@ function createMock(names) {
         if (document.documentElement.scrollWidth > window.innerWidth + 1) bad.push("horizontal scroll");
         return bad;
       });
-      check((await rowCounts()) === "13" && (await wmin()) >= 56, "1280x720: one row of 13 (" + (await rowCounts()) + ", min " + (await wmin()).toFixed(0) + " px)");
+      check((await rowCounts()) === "17" && (await wmin()) >= 50, "1280x720: one row of 17 (" + (await rowCounts()) + ", min " + (await wmin()).toFixed(0) + " px)");
       check((await overlapButtons()).length === 0, "NAME / TROPHY are 48px+ and cover no circle at 1280 " + JSON.stringify(await overlapButtons()));
       await shot("menu-1280");
-      for (const [w, h, wantRows, nm] of [[1024, 768, "7+6", "tablet"], [844, 390, "7+6", "phone-landscape"], [390, 844, "5+4+4", "phone-portrait"], [1600, 900, "13", "wide"]]) {
+      for (const [w, h, wantRows, nm] of [[1024, 768, "9+8", "tablet"], [844, 390, "9+8", "phone-landscape"], [390, 844, "5+4+4+4", "phone-portrait"], [1600, 900, "17", "wide"]]) {
         await page.setViewport({ width: w, height: h });
         await sleep(250);
         const rc = await rowCounts();
@@ -363,7 +363,7 @@ function createMock(names) {
       const offTxt = await page.$eval("#boards .bbody", (e) => e.textContent);
       check(/coming soon/i.test(offTxt), "offline boards say coming soon");
       const tabs = await page.$$eval("#boards .btab", (t) => t.map((x) => x.textContent));
-      check(tabs.length === 13 && tabs[3].includes("4"), "13 tabs, coins tab 4 (" + tabs.join(" ") + ")");
+      check(tabs.length === 17 && tabs[3].includes("4"), "17 tabs, coins tab 4 (" + tabs.join(" ") + ")");
       await page.keyboard.press("ArrowRight"); await sleep(100); await page.keyboard.press("ArrowRight"); await sleep(150);
       const cur = await page.$eval("#boards .btab.on", (e) => e.textContent);
       check(cur === "3", "arrow keys move between tabs (" + cur + ")");
@@ -653,8 +653,12 @@ function createMock(names) {
       // a name saved while offline is claimed when the game goes online; a taken one asks for a new name
       mock.seed("name", { token: "c".repeat(64), name: "Offline Otter" });
       await newPage({ unlock: true, storage: { "platypus.name.v1": '"Offline Otter"' } });
-      await until(() => document.getElementById("nameDlg").classList.contains("on"), 6000, "taken dialog");
-      check(/taken now/.test(await hint()), "a locally saved name that is taken online asks for a new one ('That name is taken now')");
+      // (src/saveui.js: it first offers the save code that proves the name is theirs, with "Pick a new name" beside it)
+      await until(() => document.getElementById("saveDlg").classList.contains("on"), 6000, "taken dialog");
+      const tk = await page.evaluate(() => ({ sub: document.getElementById("restoreSub").textContent, nn: getComputedStyle(document.getElementById("saveNewName")).display !== "none" }));
+      check(/Offline Otter/.test(tk.sub) && /save code/.test(tk.sub) && tk.nn, "a locally saved name that is taken online offers the save code first, and 'Pick a new name' (" + tk.sub.slice(0, 60) + ")");
+      await page.click("#saveNewName"); await sleep(200);
+      check(await page.$eval("#nameDlg", (e) => e.classList.contains("on")), "... 'Pick a new name' opens the name dialog");
       await page.keyboard.press("Escape");
       mock.calls.length = 0;
       await newPage({ unlock: true, storage: { "platypus.name.v1": '"Lone Wombat"' } });

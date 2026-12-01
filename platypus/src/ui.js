@@ -681,8 +681,12 @@ export function createUI() {
 // NORMAL / HARD choice, the run clock in the HUD and the run result (LEVELS3.md A2, A3, A5, A7).
 // deps: { progress, online, checkName, nameHint, randomName, formatMs, click() }
 // =====================================================================================================
-const TAB_COLOR = ["#9aa0ad", "#3c8cff", "#3c8cff", "#3c8cff", "#eef1f8", "#2fb466", "#2fb466", "#2fb466", "#e2463c", "#e2463c", "#e8b23a", "#ff6a1a", "#8b4dff"];
-const TAB_DARK = [false, false, false, false, true, false, false, false, false, false, true, false, false];
+const TAB_COLOR = ["#9aa0ad", "#3c8cff", "#3c8cff", "#3c8cff", "#eef1f8", "#2fb466", "#2fb466", "#2fb466", "#e2463c", "#e2463c", "#e8b23a", "#ff6a1a", "#8b4dff",
+  "#ff8fb1", "#18c8d8", "#7f8f3a", "#c9c9d6"];
+const TAB_DARK = [false, false, false, false, true, false, false, false, false, false, true, false, false, false, false, false, true];
+const TAB_COUNT = TAB_COLOR.length; // one board per level circle (LEVELS4.md A2)
+// the circle badges of LEVELS4.md A2: level -> [ending, class, aria-label]
+const BADGES = { 16: ["secret", "hatOn", "Level 16, secret ending found"], 17: ["won1", "starOn", "Level 17, you beat yourself once"] };
 const PLATY_SVG = '<svg viewBox="0 0 104 64" aria-hidden="true"><ellipse cx="52" cy="58" rx="34" ry="4" fill="#ece9f5"/>' +
   '<path d="M20 40c0-12 12-20 30-20s30 6 30 16-10 16-30 16H34c-8 0-14-4-14-12z" fill="#8a6446"/>' +
   '<path d="M78 34c6-2 14-1 20 3 2 2 0 5-3 5-6 0-12-1-17-3z" fill="#3a3540"/><circle cx="72" cy="30" r="2.2" fill="#1d1b22"/>' +
@@ -719,11 +723,34 @@ export function extendMenu(ui, deps) {
     nameBtn.classList.toggle("empty", !n);
     const l4 = ui.el.lvl[3];
     if (l4) l4.classList.toggle("hardOn", !!progress.l4hardUnlocked);
+    for (const k in BADGES) {
+      const b = ui.el.lvl[k - 1], B = BADGES[k];
+      if (!b) continue;
+      const on = !!(progress.hasEnding && progress.hasEnding(+k, B[0])) && badgeHold !== +k;
+      b.classList.toggle(B[1], on);
+      b.setAttribute("aria-label", on ? B[2] : "Level " + k);
+    }
   }
+  // a badge earned just now pops in on the main screen (like the unlock animation, without one)
+  let badgeHold = 0;
   nameBtn.addEventListener("click", (e) => { e.stopPropagation(); click(); openNameDialog(); });
   trophyBtn.addEventListener("click", (e) => { e.stopPropagation(); click(); openBoards(); });
   const showMenu0 = ui.showMenu;
-  ui.showMenu = (p, o) => { showMenu0(p, o); refresh(); closePick(); };
+  ui.showMenu = (p, o) => {
+    badgeHold = (o && o.badge) | 0;
+    showMenu0(p, o); refresh(); closePick();
+    if (badgeHold) {
+      const n = badgeHold;
+      ui.after(0.9, () => {
+        if (badgeHold !== n) return;
+        badgeHold = 0; refresh();
+        const b = ui.el.lvl[n - 1];
+        if (b) { b.classList.remove("badgepop"); void b.offsetWidth; b.classList.add("badgepop"); }
+        if (o.onUnlock) o.onUnlock(n);
+        ui.el.startTip.textContent = n === 16 ? "secret ending found" : "you beat yourself";
+      });
+    }
+  };
 
   // ---------- the name dialog ----------
   const nameDlg = mk(document.body, "div", { id: "nameDlg", cls: "modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "nameTtl" },
@@ -807,7 +834,7 @@ export function extendMenu(ui, deps) {
     '<div class="bfoot"><span class="mine"></span><label><input type="checkbox" class="showT"> Show timer in levels</label></div></div>');
   const tabsEl = boards.querySelector(".btabs"), body = boards.querySelector(".bbody"), mine = boards.querySelector(".bfoot .mine"), showT = boards.querySelector(".showT");
   const tabs = [];
-  for (let n = 1; n <= 13; n++) {
+  for (let n = 1; n <= TAB_COUNT; n++) {
     const b = mk(tabsEl, "button", { cls: "btab" + (TAB_DARK[n - 1] ? " dk" : ""), type: "button", role: "tab", "aria-label": n === 4 ? "Level 4 coins" : "Level " + n }, n === 4 ? "&#129689;4" : String(n));
     b.style.setProperty("--tc", TAB_COLOR[n - 1]);
     b.dataset.n = n;
@@ -817,7 +844,7 @@ export function extendMenu(ui, deps) {
   tabsEl.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     e.preventDefault(); e.stopPropagation();
-    const n = Math.max(1, Math.min(13, curTab + (e.key === "ArrowRight" ? 1 : -1)));
+    const n = Math.max(1, Math.min(TAB_COUNT, curTab + (e.key === "ArrowRight" ? 1 : -1)));
     showTab(n); tabs[n - 1].focus();
   });
   boards.querySelector(".close").addEventListener("click", () => { click(); closeBoards(); });
@@ -864,7 +891,8 @@ export function extendMenu(ui, deps) {
     for (const t of tabs) { const on = +t.dataset.n === n; t.classList.toggle("on", on); t.setAttribute("aria-selected", on ? "true" : "false"); }
     try { tabs[n - 1].scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) { /* ignore */ }
     mine.textContent = myBest(n);
-    const title = '<div class="btitle">' + (n === 4 ? "Level 4: most coins in one show" : "Level " + n + ": fastest times") + "</div>";
+    const title = '<div class="btitle">' + (n === 4 ? "Level 4: most coins in one show" : n === 16 ? "Level 16: fastest times (normal ending)"
+      : n === 17 ? "Level 17: fastest times (beat yourself once)" : "Level " + n + ": fastest times") + "</div>";
     if (!online.enabled) {
       body.innerHTML = title + '<div class="bnote off">' + PLATY_SVG + "<b>Leaderboards coming soon</b>Your own best is saved below.</div>";
       return;
@@ -888,7 +916,7 @@ export function extendMenu(ui, deps) {
     boardsFocusBack = document.activeElement;
     showT.checked = settings.showTimer;
     boards.classList.add("on");
-    showTab(n >= 1 && n <= 13 ? n : curTab || 1);
+    showTab(n >= 1 && n <= TAB_COUNT ? n : curTab || 1);
     setTimeout(() => { try { tabs[curTab - 1].focus(); } catch (e) { /* ignore */ } }, 30);
   }
   function closeBoards() {
@@ -967,6 +995,21 @@ export function extendMenu(ui, deps) {
   let result = null, cardT = 0;
   function resultHtml(r) {
     let h = "";
+    // LEVELS4.md A3: a secret ending shows that instead of the time; level 17 shows THE END over a dim time
+    if (r.ending === "secret") {
+      return h + '<div class="tm sec">Secret ending found!</div>'; // (never on the boards, so no practice note)
+    }
+    if (r.level === 17) {
+      h += '<div class="tm theend">THE END</div><div class="tmdim">' + formatMs(r.ms) + "</div>";
+      if (r.practice) h += '<div class="prac">(practice - not saved)</div>';
+      else if (!r.noBoard) {
+        if (r.pb) h += '<div class="pb">NEW BEST!</div>';
+        if (r.rank === undefined) h += '<div class="wr"><span class="spin"></span></div>';
+        else if (r.rank) h += '<div class="wr">#' + r.rank + " in the world</div>";
+        if (online.enabled) h += '<button class="lnk" type="button">See leaderboard</button>';
+      }
+      return h;
+    }
     if (r.l4) h += '<div class="tm">' + r.coins + " COINS" + (r.hard ? ' <span class="hardb">HARD</span>' : "") + "</div>";
     else h += '<div class="tm">TIME ' + formatMs(r.ms) + "</div>";
     if (r.practice) h += '<div class="prac">(practice - not saved)</div>';
@@ -976,7 +1019,7 @@ export function extendMenu(ui, deps) {
       else if (r.rank) h += '<div class="wr">#' + r.rank + " in the world</div>";
     }
     if (r.hardUnlocked) h += '<div class="hardun">HARD MODE UNLOCKED &#128293;</div>';
-    if (online.enabled && !r.practice) h += '<button class="lnk" type="button">See leaderboard</button>';
+    if (online.enabled && !r.practice && !r.noBoard) h += '<button class="lnk" type="button">See leaderboard</button>';
     return h;
   }
   function paintResult() {
@@ -991,7 +1034,7 @@ export function extendMenu(ui, deps) {
   function patchRunResult(p) { if (!result) return; for (const k in p) result[k] = p[k]; paintResult(); }
   function showRunCard(on, secs) {
     if (on && result) {
-      runCardTtl.textContent = "LEVEL " + result.level + (result.l4 && result.hard ? " HARD" : "");
+      runCardTtl.textContent = "LEVEL " + result.level + (result.l4 && result.hard ? " HARD" : result.ending === "secret" ? " SECRET ENDING" : "");
       runCard.classList.add("on");
       cardT = secs || 10;
     } else { runCard.classList.remove("on"); cardT = 0; }

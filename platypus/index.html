@@ -36,6 +36,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d13; fon
 @keyframes drift { from { transform: translate3d(0,0,0) rotate(0deg); } to { transform: translate3d(-3%, 2%, 0) rotate(360deg); } }
 .wordmark { position: absolute; top: 12vh; left: 0; right: 0; text-align: center; color: rgba(255,255,255,.5);
   font-weight: 300; font-size: 13px; letter-spacing: .62em; text-indent: .62em; text-transform: uppercase; }
+/* narrow phones: the name / save buttons fill the top corner, so the wordmark sits under them, or (no room) goes */
+@media (max-width: 480px) { .wordmark { top: 124px; } }
+@media (max-width: 480px) and (max-height: 759px) { .wordmark { display: none; } }
 #levels { position: relative; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 26px 22px;
   width: min(96vw, 1180px); padding: 0 8px; transition: opacity .4s; }
 .lvl { --ring: rgba(255,255,255,.55); --hi: rgba(255,255,255,.14); --lo: rgba(255,255,255,.03); --glow: rgba(170,190,255,.16); --glow2: rgba(170,190,255,.3); --txt: #fff;
@@ -78,6 +81,35 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d13; fon
     radial-gradient(1px 1px at 62% 72%, #fff, transparent 70%), radial-gradient(1.3px 1.3px at 34% 68%, #fff, transparent 70%);
   animation: twinkle 3.1s ease-in-out infinite; }
 @keyframes twinkle { 0%,100% { opacity: .25; } 45% { opacity: .9; } 70% { opacity: .4; } }
+/* levels 14-17 (STORY4.md, LEVELS4.md A2): 14 sunrise pink, 15 robot cyan, 16 olive camo, 17 a black mirror with a scar.
+   Their CSS-only flourish lives in an inner .fx element (the circle's own ::before is the "continue" chip) */
+.lvl .fx { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; pointer-events: none; }
+.lvl .fx ~ .lv, .lvl .fx ~ .n { position: relative; }
+.lvl.dawn { --ring: #ffc2d4; --hi: rgba(255,150,180,.96); --lo: rgba(196,70,110,.9); --glow: rgba(255,143,177,.42); --glow2: rgba(255,160,190,.72); }
+.lvl.dawn::after { border-color: rgba(255,190,210,.36); }
+.lvl.dawn .fx { background: linear-gradient(105deg, transparent 30%, rgba(255,226,170,.42) 48%, rgba(255,200,150,.18) 56%, transparent 72%) no-repeat; background-size: 300% 100%;
+  animation: dawnsweep 9s ease-in-out infinite; }
+@keyframes dawnsweep { 0% { background-position: 100% 0; } 55%, 100% { background-position: 0 0; } }
+.lvl.cyan { --ring: #9ef4ff; --hi: rgba(40,220,236,.96); --lo: rgba(8,104,128,.9); --glow: rgba(24,200,216,.42); --glow2: rgba(60,220,236,.72); }
+.lvl.cyan::after { border-color: rgba(140,240,255,.34); }
+.lvl.cyan .fx { background: linear-gradient(180deg, transparent 0 46%, rgba(220,255,255,.22) 46% 49%, transparent 49% 100%); background-size: 100% 50%;
+  animation: scan 6s linear infinite; }
+@keyframes scan { from { background-position: 0 0; } to { background-position: 0 200%; } }
+.lvl.camo { --ring: #c9d68c; --hi: rgba(140,156,70,.96); --lo: rgba(62,74,28,.92); --glow: rgba(127,143,58,.42); --glow2: rgba(150,166,80,.7); }
+.lvl.camo::after { border-color: rgba(200,214,140,.34); }
+.lvl.camo .fx { opacity: .18; background: radial-gradient(38% 26% at 26% 30%, #1c2410 70%, transparent 72%), radial-gradient(30% 22% at 72% 58%, #e8e2b0 70%, transparent 72%),
+  radial-gradient(34% 20% at 34% 80%, #1c2410 70%, transparent 72%); }
+.lvl.mirror { --ring: #e8e8f2; --hi: #2a2a34; --lo: #0c0c10; --glow: rgba(220,220,240,.30); --glow2: rgba(230,230,250,.55); --txt: #f4f4ff; }
+.lvl.mirror::after { border-color: rgba(232,232,242,.3); }
+.lvl.mirror .fx { background: linear-gradient(120deg, transparent 38%, rgba(255,255,255,.26) 48%, rgba(255,255,255,.06) 54%, transparent 62%) no-repeat; background-size: 320% 100%;
+  animation: sheen 7s ease-in-out infinite; }
+.lvl.mirror .fx::after { content: ""; position: absolute; left: 14%; right: 14%; top: 50%; height: 1.5px; margin-top: -1px; background: rgba(255,255,255,.35); transform: rotate(-38deg); }
+@keyframes sheen { 0%, 70% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+.lvl.locked .fx { animation: none; }
+.lvl .hat, .lvl .star { position: absolute; top: -9px; left: -5px; width: 22px; height: 22px; pointer-events: none; opacity: 0; transform: scale(.3);
+  transition: opacity .4s, transform .5s cubic-bezier(.2,1.6,.4,1); filter: drop-shadow(0 1px 3px rgba(0,0,0,.5)); }
+.lvl .hat svg, .lvl .star svg { width: 22px; height: 22px; display: block; }
+.lvl.hatOn .hat, .lvl.starOn .star { opacity: 1; transform: none; }
 .lvl.locked::before { animation: none; opacity: 0; }
 .lvl .lock, .lvl .tick { position: absolute; left: 50%; display: grid; place-items: center; border-radius: 50%; pointer-events: none; }
 .lvl .lock { bottom: -11px; width: 24px; height: 24px; margin-left: -12px; background: #10131c; border: 1px solid rgba(255,255,255,.4); opacity: 0; transform: scale(.4); }
@@ -105,17 +137,21 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d13; fon
 @keyframes startin { from { opacity: 0; } to { opacity: 1; } }
 @keyframes breathe { 0%,100% { box-shadow: 0 0 0 0 rgba(255,255,255,.22), 0 0 46px var(--glow), inset 0 0 22px rgba(255,255,255,.06); }
   50% { box-shadow: 0 0 0 9px rgba(255,255,255,0), 0 0 70px var(--glow2), inset 0 0 22px rgba(255,255,255,.1); } }
-/* thirteen circles: one row when it fits (>= 1280 wide; they shrink to fit, min 56 px), 7 + 6 on tablets and landscape
-   phones, 5 + 4 + 4 on a portrait phone (the .brk elements are row breaks, only shown where their layout needs them) */
+/* seventeen circles (LEVELS4.md A2): one row when it fits (>= 1280 wide; they shrink to fit, 50-80 px), 9 + 8 on tablets
+   and on any short (landscape) screen, 5 + 4 + 4 + 4 on a portrait phone (the .brk elements are row breaks, only shown
+   where their layout needs them; .brk.b7 is no longer used by any layout) */
 .brk { display: none; flex-basis: 100%; height: 0; }
-@media (min-width: 1280px) { #levels { flex-wrap: nowrap; gap: 0 clamp(10px, 1.2vw, 20px); width: auto; max-width: 98vw; }
-  .lvl { width: clamp(56px, calc((100vw - 48px - 12 * clamp(10px, 1.2vw, 20px)) / 13), 84px); height: auto; aspect-ratio: 1; } }
-@media (max-width: 1279px) { #levels { max-width: 760px; gap: 30px 20px; } .brk.b7 { display: block; } .lvl { width: 78px; height: 78px; } }
-@media (max-width: 700px) { .lvl { width: 62px; height: 62px; } .lvl .n { font-size: 24px; } .lvl .lv { font-size: 7px; } #levels { gap: 28px 11px; max-width: 380px; padding: 0 2px; }
-  .brk.b7 { display: none; } .brk.b5, .brk.b9 { display: block; } }
-@media (max-height: 430px) { .lvl { width: 56px; height: 56px; } .lvl .n { font-size: 21px; } .lvl .lv { font-size: 6.5px; } #levels { max-width: 600px; gap: 22px 14px; }
-  .brk.b5, .brk.b9 { display: none; } .brk.b7 { display: block; } .wordmark { top: 6vh; } .tip { bottom: 5vh; } }
-@media (max-height: 430px) and (min-width: 1280px) { .brk.b7 { display: none; } }
+@media (min-width: 1280px) { #levels { --g: clamp(8px, 1vw, 18px); --w: clamp(50px, calc((100vw - 48px - 16 * var(--g)) / 17), 80px); flex-wrap: nowrap; gap: 0 var(--g); width: auto; max-width: 98vw; }
+  .lvl { width: var(--w); height: auto; aspect-ratio: 1; } .lvl .n { font-size: calc(var(--w) * .36); } .lvl .lv { font-size: max(6.5px, calc(var(--w) * .1)); } }
+@media (max-width: 1279px) { #levels { --w: clamp(52px, calc((100vw - 40px - 8 * 18px) / 9), 76px); max-width: 900px; gap: 26px 18px; } .brk.b9 { display: block; }
+  .lvl { width: var(--w); height: var(--w); } .lvl .n { font-size: calc(var(--w) * .38); } .lvl .lv { font-size: max(6.5px, calc(var(--w) * .1)); } }
+@media (max-width: 700px) { .lvl { width: 62px; height: 62px; } .lvl .n { font-size: 24px; } .lvl .lv { font-size: 7px; } #levels { gap: 24px 11px; max-width: 380px; padding: 0 2px; }
+  .brk.b5, .brk.b9, .brk.b13 { display: block; } }
+@media (max-width: 700px) and (max-height: 700px) { .lvl { width: 54px; height: 54px; } .lvl .n { font-size: 21px; } .lvl .lv { font-size: 6.5px; } #levels { gap: 18px 10px; } .wordmark { top: 4vh; } }
+@media (max-height: 430px) { #levels { --w: clamp(48px, calc((100vw - 40px - 8 * 16px) / 9), 60px); flex-wrap: wrap; width: min(96vw, 900px); max-width: 900px; gap: 20px 16px; }
+  .lvl { width: var(--w); height: var(--w); aspect-ratio: auto; } .lvl .n { font-size: calc(var(--w) * .38); } .lvl .lv { font-size: 6.5px; }
+  .brk.b5, .brk.b13 { display: none; } .brk.b9 { display: block; } .wordmark { top: 6vh; } .tip { bottom: 5vh; } }
+.brk.b7 { display: none !important; }
 .tip { position: absolute; bottom: 11vh; left: 0; right: 0; text-align: center; color: rgba(255,255,255,.34); font-size: 12px; letter-spacing: .16em; }
 
 #black, #white { position: fixed; inset: 0; pointer-events: none; opacity: 0; }
@@ -139,6 +175,10 @@ body.playing #back { display: none; }
   color: rgba(40,38,52,.6); background: rgba(255,255,255,.72); border: 1px solid rgba(40,38,60,.1); padding: 6px 12px; border-radius: 999px; cursor: pointer; }
 #menuBtn:hover { color: var(--ink); background: #fff; }
 body.playing #hud.on ~ #menuBtn { display: block; }
+/* never under a cutscene / fade / end card (it sat on the skip pill's spot: see main.js guardMenu) */
+body.nomenu #menuBtn, body.cine #menuBtn { display: none !important; }
+#menuBtn.arm { color: #fff; background: #d6305a; border-color: #d6305a; animation: armpulse .9s ease-in-out infinite; }
+@keyframes armpulse { 50% { transform: scale(1.06); } }
 
 /* ---------- HUD ---------- */
 #hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; opacity: 0; transition: opacity .8s; }
@@ -487,6 +527,7 @@ body.touch #charge { bottom: calc(max(18px, env(safe-area-inset-bottom)) + 236px
 .cine-skip { right: max(18px, env(safe-area-inset-right)); top: max(16px, env(safe-area-inset-top)); z-index: 7; display: none; align-items: center; gap: 8px; pointer-events: auto; cursor: pointer; touch-action: none;
   color: rgba(255,255,255,.82); font-size: 12px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; background: rgba(0,0,0,.4); border: 1px solid rgba(255,255,255,.3); border-radius: 999px; padding: 7px 14px 7px 9px; }
 .cine-skip.on { display: flex; }
+.cine-skip.armed { background: rgba(106,79,208,.85); border-color: #fff; color: #fff; }
 .cine-skip .ring { width: 20px; height: 20px; border-radius: 50%; background: conic-gradient(#fff calc(var(--p, 0) * 360deg), rgba(255,255,255,.22) 0); -webkit-mask: radial-gradient(circle, transparent 5px, #000 6px); mask: radial-gradient(circle, transparent 5px, #000 6px); }
 
 #fatal { position: fixed; inset: 0; z-index: 99; display: none; place-items: center; background: #0b0d13; color: #fff; text-align: center; padding: 24px; font-size: 16px; line-height: 1.5; }
@@ -533,10 +574,15 @@ body.dark #runClock { color: rgba(255,255,255,.9); text-shadow: 0 1px 2px rgba(0
 /* ---------- the run result (end card, or a card on the main screen) ---------- */
 .runres { margin: -10px 0 22px; display: grid; gap: 4px; justify-items: center; color: var(--soft); font-size: 15px; }
 .runres:empty { display: none; }
-.runres .tm { font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 20px; font-weight: 700; color: var(--ink); letter-spacing: .04em; }
+/* (.tm is also the HUD target marker, display: none and absolute: undo that here, or the run time never shows) */
+.runres .tm { position: static; display: block; width: auto; height: auto; background: none; border-radius: 0; will-change: auto;
+  font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 20px; font-weight: 700; color: var(--ink); letter-spacing: .04em; }
 .runres .pb { color: #c98a10; font-weight: 800; letter-spacing: .12em; font-size: 13px; animation: pop .6s; }
 .runres .wr { font-weight: 600; }
 .runres .prac { font-size: 12px; opacity: .8; }
+.runres .tm.sec { font-family: var(--font); color: #c98a10; letter-spacing: .06em; }
+.runres .tm.theend { font-family: var(--font); letter-spacing: .3em; text-indent: .3em; }
+.runres .tmdim { font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 13px; opacity: .6; }
 .runres .hardun { color: #e0441f; font-weight: 800; letter-spacing: .1em; }
 .runres .spin { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(100,100,130,.3); border-top-color: var(--violet); animation: spin .8s linear infinite; vertical-align: -1px; }
 .runres .lnk { font-family: var(--font); font-size: 13px; font-weight: 700; color: var(--violet); background: none; border: 0; cursor: pointer; padding: 8px 12px; text-decoration: underline; min-height: 40px; }
@@ -562,7 +608,65 @@ body.dark #runClock { color: rgba(255,255,255,.9); text-shadow: 0 1px 2px rgba(0
 #nameBtn.empty .nm { opacity: .7; font-style: italic; }
 @media (max-width: 520px) { #trophyBtn .lab { display: none; } .mbtn { padding: 0 13px; } }
 @media (max-height: 430px) { #trophyBtn { top: max(10px, env(safe-area-inset-top)); right: 170px; } }
-#start.go .mbtn, #start.go #runCard { opacity: 0; pointer-events: none; }
+#start.go .mbtn, #start.go #runCard, #start.go #saveNote { opacity: 0; pointer-events: none; }
+
+/* ---------- the save: main-screen buttons, note, dialog, continue picker, lost screen (src/saveui.js) ---------- */
+#saveRow { position: absolute; z-index: 3; left: max(12px, env(safe-area-inset-left)); top: calc(max(12px, env(safe-area-inset-top)) + 58px); display: flex; gap: 8px; flex-wrap: wrap; max-width: calc(100vw - 112px); }
+#saveRow .mbtn { position: static; min-height: 42px; font-size: 13px; padding: 0 14px; max-width: none; }
+@media (max-width: 520px) { #saveRow .mbtn { padding: 0 12px; gap: 6px; } }
+@media (max-width: 380px) { #saveRow { gap: 6px; } #saveRow .mbtn { padding: 0 9px; font-size: 12px; } }
+@media (max-height: 430px) { #saveRow { top: auto; bottom: max(10px, env(safe-area-inset-bottom)); } }
+#saveNote { position: absolute; z-index: 4; left: max(12px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom)); width: min(330px, calc(100vw - 24px));
+  padding: 12px 38px 6px 16px; border-radius: 16px; background: rgba(255,255,255,.96); color: var(--ink); font-size: 14px; line-height: 1.4; box-shadow: 0 10px 40px rgba(0,0,0,.45);
+  display: none; animation: startin .4s ease both; }
+#saveNote.on { display: block; }
+#saveNote.warn { border: 2px solid #ee4266; }
+#saveNote b { font-family: ui-monospace, Consolas, Menlo, monospace; letter-spacing: .04em; }
+#saveNote .x { position: absolute; top: 2px; right: 2px; width: 40px; height: 40px; border: 0; background: none; font-size: 16px; color: #8a879a; cursor: pointer; }
+#saveNote .lnk, .nsave .lnk { font-family: var(--font); font-size: 13px; font-weight: 700; color: var(--violet); background: none; border: 0; cursor: pointer; padding: 8px 0; text-decoration: underline; min-height: 40px; }
+/* never over the level circles, the run card or the "tap a circle" line: on a tall phone it sits in the gap between
+   the top buttons and the circles; on a short landscape screen, bottom right beside the centred run card */
+@media (max-width: 520px) and (min-height: 780px) { #saveNote { top: calc(max(12px, env(safe-area-inset-top)) + 116px); bottom: auto; } }
+@media (max-width: 520px) and (max-height: 779px) { #saveNote { bottom: max(6px, env(safe-area-inset-bottom)); font-size: 13px; line-height: 1.3; padding: 8px 38px 8px 12px; cursor: pointer; }
+  #saveNote .lnk { display: none; } }
+@media (max-height: 430px) { #saveNote { left: auto; right: max(12px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); width: min(300px, calc(50vw - 140px));
+  font-size: 13px; line-height: 1.3; padding: 8px 36px 2px 12px; } #saveNote .lnk { min-height: 32px; padding: 4px 0; } }
+#saveDlg .mcard { max-height: calc(100vh - 32px); overflow-y: auto; }
+#saveDlg h2 + .sub { margin-top: 4px; }
+#saveDlg hr { border: 0; border-top: 1px solid #eeecf5; margin: 16px 0 14px; }
+.scode { font-family: ui-monospace, Consolas, Menlo, monospace; font-size: clamp(20px, 6vw, 27px); font-weight: 800; letter-spacing: .08em; text-align: center; color: var(--ink);
+  background: #f4f1ff; border: 2px dashed #cbbff5; border-radius: 14px; padding: 12px 8px; -webkit-user-select: all; user-select: all; }
+.srow { display: flex; gap: 8px; justify-content: center; margin: 10px 0 4px; flex-wrap: wrap; }
+.sstat { text-align: center; font-size: 13px; font-weight: 600; color: var(--soft); min-height: 20px; }
+.sstat .good { color: #23944f; } .sstat .bad, #saveDlg .sub.bad { color: #d6305a; font-weight: 600; }
+#restoreIn { flex: 1; min-width: 0; height: 50px; border-radius: 14px; border: 2px solid #d9d6e6; padding: 0 12px; font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 16px; font-weight: 700;
+  letter-spacing: .04em; color: var(--ink); outline: none; -webkit-user-select: text; user-select: text; touch-action: manipulation; background: #faf9fe; text-transform: uppercase; }
+#restoreIn:focus { border-color: var(--violet); background: #fff; }
+#restoreIn.bad { border-color: #ee4266; }
+#restoreGo { min-height: 50px; padding: 0 18px; border-radius: 14px; border: 0; background: var(--ink); color: #fff; font-family: var(--font); font-size: 15px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+#restoreGo[disabled] { opacity: .4; }
+#restoreHint { min-height: 20px; margin: 8px 2px 12px; font-size: 13.5px; font-weight: 600; color: var(--soft); }
+#restoreHint.bad { color: #d6305a; } #restoreHint.good { color: #23944f; }
+.nsave { margin: -6px 2px 12px; font-size: 13px; color: var(--soft); display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
+.nsave b { font-family: ui-monospace, Consolas, Menlo, monospace; color: var(--ink); letter-spacing: .04em; }
+#vicCode { display: none; margin: 10px auto 0; max-width: 340px; font-size: 13.5px; line-height: 1.45; color: var(--soft); }
+#vicCode.on { display: block; }
+#vicCode b { font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 17px; color: var(--ink); letter-spacing: .06em; }
+#resumePick { position: fixed; z-index: 35; display: none; gap: 10px; transform: translate(-50%, 0); }
+#resumePick.on { display: flex; }
+#resumePick button { min-width: 120px; min-height: 48px; border-radius: 999px; border: 2px solid #fff; font-family: var(--font); font-size: 15px; font-weight: 800; letter-spacing: .06em;
+  color: #fff; cursor: pointer; box-shadow: 0 8px 26px rgba(0,0,0,.45); animation: pickin .35s cubic-bezier(.2,1.4,.4,1) both; }
+#resumePick .cnt { background: linear-gradient(180deg, #5fd38b, #23944f); }
+#resumePick .ovr { background: linear-gradient(180deg, #8a87a0, #555268); animation-delay: .06s; }
+#resumePick button:focus-visible { outline: 3px solid #ffe27a; outline-offset: 2px; }
+#resumePick .k { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: rgba(255,255,255,.9); color: #333; font-size: 11px; margin-right: 6px; vertical-align: 1px; }
+.lvl.resume::before { content: "\25B6"; position: absolute; right: -6px; bottom: -6px; width: 24px; height: 24px; border-radius: 50%; background: #23944f; color: #fff; font-size: 10px;
+  display: grid; place-items: center; border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.4); pointer-events: none; }
+#glLost { position: fixed; inset: 0; z-index: 90; display: none; place-items: center; background: rgba(6,8,14,.86); padding: 16px; text-align: center; }
+#glLost.on { display: grid; }
+#glLost .mcard { position: relative; width: min(400px, 100%); background: #fff; color: var(--ink); border-radius: 22px; padding: 22px; }
+#glLost button { display: none; margin: 6px auto 0; min-height: 52px; padding: 0 26px; border-radius: 999px; border: 0; background: var(--ink); color: #fff; font-family: var(--font); font-size: 16px; font-weight: 800; cursor: pointer; }
+#glLost.reload button { display: block; }
 .lvl .flame { position: absolute; top: -9px; left: -5px; font-size: 17px; font-style: normal; pointer-events: none; filter: drop-shadow(0 0 4px rgba(255,90,20,.8)); display: none; }
 .lvl.hardOn .flame { display: block; animation: flick 1.6s ease-in-out infinite; }
 @keyframes flick { 50% { transform: scale(1.15) rotate(-6deg); } }
@@ -694,6 +798,11 @@ body.dark #runClock { color: rgba(255,255,255,.9); text-shadow: 0 1px 2px rgba(0
     <button class="lvl gold" id="lvl11" data-n="11" disabled aria-label="Level 11"><span class="lv">LEVEL</span><span class="n">11</span><i class="lock"><svg viewBox="0 0 16 16"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><rect x="3" y="7" width="10" height="7.5" rx="1.8" fill="#fff"/></svg></i><i class="tick"><svg viewBox="0 0 12 12"><path d="M2 6.4 4.8 9 10 3.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></i></button>
     <button class="lvl lava" id="lvl12" data-n="12" disabled aria-label="Level 12"><span class="lv">LEVEL</span><span class="n">12</span><i class="lock"><svg viewBox="0 0 16 16"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><rect x="3" y="7" width="10" height="7.5" rx="1.8" fill="#fff"/></svg></i><i class="tick"><svg viewBox="0 0 12 12"><path d="M2 6.4 4.8 9 10 3.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></i></button>
     <button class="lvl violet" id="lvl13" data-n="13" disabled aria-label="Level 13"><span class="lv">LEVEL</span><span class="n">13</span><i class="lock"><svg viewBox="0 0 16 16"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><rect x="3" y="7" width="10" height="7.5" rx="1.8" fill="#fff"/></svg></i><i class="tick"><svg viewBox="0 0 12 12"><path d="M2 6.4 4.8 9 10 3.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></i></button>
+    <i class="brk b13"></i>
+    <button class="lvl dawn" id="lvl14" data-n="14" disabled aria-label="Level 14"><i class="fx" aria-hidden="true"></i><span class="lv">LEVEL</span><span class="n">14</span><i class="lock"><svg viewBox="0 0 16 16"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><rect x="3" y="7" width="10" height="7.5" rx="1.8" fill="#fff"/></svg></i><i class="tick"><svg viewBox="0 0 12 12"><path d="M2 6.4 4.8 9 10 3.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></i></button>
+    <button class="lvl cyan" id="lvl15" data-n="15" disabled aria-label="Level 15"><i class="fx" aria-hidden="true"></i><span class="lv">LEVEL</span><span class="n">15</span><i class="lock"><svg viewBox="0 0 16 16"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><rect x="3" y="7" width="10" height="7.5" rx="1.8" fill="#fff"/></svg></i><i class="tick"><svg viewBox="0 0 12 12"><path d="M2 6.4 4.8 9 10 3.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></i></button>
+    <button class="lvl camo" id="lvl16" data-n="16" disabled aria-label="Level 16"><i class="fx" aria-hidden="true"></i><i class="hat" aria-hidden="true"><svg viewBox="0 0 22 22"><path d="M3 18.5h16l-2.2-2.6L12.6 2.8c-.4-1-1.8-1-2.1.1L6.6 15.9z" fill="#7a4fe0" stroke="#10131c" stroke-width="1.2" stroke-linejoin="round"/><path d="M2.4 18.6h17.2" stroke="#b79bff" stroke-width="2.2" stroke-linecap="round"/><path d="m11.4 8.4.8 1.7 1.8.2-1.4 1.2.4 1.8-1.6-.9-1.6.9.4-1.8-1.4-1.2 1.8-.2z" fill="#ffe27a"/></svg></i><span class="lv">LEVEL</span><span class="n">16</span><i class="lock"><svg viewBox="0 0 16 16"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><rect x="3" y="7" width="10" height="7.5" rx="1.8" fill="#fff"/></svg></i><i class="tick"><svg viewBox="0 0 12 12"><path d="M2 6.4 4.8 9 10 3.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></i></button>
+    <button class="lvl mirror" id="lvl17" data-n="17" disabled aria-label="Level 17"><i class="fx" aria-hidden="true"></i><i class="star" aria-hidden="true"><svg viewBox="0 0 22 22"><path d="m11 2.2 2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6-4.5-4.2 6.1-.7z" fill="#e8e8f2" stroke="#10131c" stroke-width="1.2" stroke-linejoin="round"/></svg></i><span class="lv">LEVEL</span><span class="n">17</span><i class="lock"><svg viewBox="0 0 16 16"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/><rect x="3" y="7" width="10" height="7.5" rx="1.8" fill="#fff"/></svg></i><i class="tick"><svg viewBox="0 0 12 12"><path d="M2 6.4 4.8 9 10 3.2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></i></button>
   </div>
   <div class="tip" id="startTip">loading</div>
 </div>

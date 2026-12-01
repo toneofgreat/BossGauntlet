@@ -53,8 +53,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let n = 0;
   const page = await browser.newPage();
   page.on("pageerror", (e) => errors.push("pageerror: " + (e.stack || e.message || e)));
-  page.on("console", (m) => { if (((m.location && m.location()) || {}).url && m.location().url.includes("/api/platypus/")) return; if (m.type() === "error" || m.type() === "warning") errors.push(m.type() + ": " + m.text()); });
-  page.on("requestfailed", (r) => errors.push("requestfailed: " + r.url()));
+  page.on("console", (m) => { if (((m.location && m.location()) || {}).url && (m.location().url.includes("/api/platypus/") || m.location().url.endsWith("/platyfy-online.js"))) return; if (m.type() === "error" || m.type() === "warning") errors.push(m.type() + ": " + m.text()); });
+  // (this server holds only platypus/: the online fallback ../../platyfy-online.js is not here, which is fine)
+  page.on("requestfailed", (r) => { if (!r.url().endsWith("/platyfy-online.js")) errors.push("requestfailed: " + r.url()); });
 
   const T0 = Date.now();
   const log = (m) => { m = "[" + ((Date.now() - T0) / 1000).toFixed(0).padStart(3) + "s] " + m; report.steps.push(m); console.log(m); };

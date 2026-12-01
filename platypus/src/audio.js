@@ -11,6 +11,7 @@ export function createAudio() {
   let verbIn = null;     // reverb send input
   let muteGain = null;
   let musicBusNode = null;
+  let sfxBusNode = null; // LEVELS4.md A7 sfxBus()
   let whiteBuf = null;
   let pinkBuf = null;
   let muted = false;
@@ -7549,6 +7550,14 @@ export function createAudio() {
       if (!ctx || !bus) return null;
       if (!musicBusNode) { musicBusNode = ctx.createGain(); musicBusNode.gain.value = 1; musicBusNode.connect(storyBus); }
       return { ctx, input: musicBusNode, verb: storyVerb, room: verbIn, white: whiteBuf, pink: pinkBuf, duck };
+    },
+    // LEVELS4.md A7: the sound-effect bus for the builders' own soundN.js modules. null before resume(); else
+    // { ctx, input, verb, white, pink }: input feeds the SAME bus as every other effect (mute, compressor, limiter,
+    // soft clip and the heartDrop duck all apply), verb is the shared reverb send. Same lifetime rules as musicBus().
+    sfxBus() {
+      if (!ctx || !bus) return null;
+      if (!sfxBusNode) { sfxBusNode = ctx.createGain(); sfxBusNode.gain.value = 1; sfxBusNode.connect(bus); }
+      return { ctx, input: sfxBusNode, verb: verbIn, white: whiteBuf, pink: pinkBuf };
     },
     get context() { return ctx; },
   };

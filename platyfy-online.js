@@ -25,7 +25,9 @@
 //   getName() -> string ("" when none)          getId() -> this device's public player id
 //   isClaimed() -> true when the current name is reserved for this device online
 //   setName(raw) -> { ok, name } | { ok:false, reason }      local only
-//   claimName(raw) -> { ok, name } | { ok:false, reason }    reserves it everywhere (case-insensitive), keeps old ones
+//   claimName(raw, { mine:[older ids] }) -> { ok, name } | { ok:false, reason }   reserves it everywhere (case-insensitive)
+//   kvGet(sub) -> { ok, data, id }   kvPut(sub, value) -> { ok }   kvBeacon(sub, value) -> bool   (PLATYPUS cloud saves:
+//   opaque encrypted blobs <= 4 KB under P + "s:<20 hex>"; see platypus/src/save.js)
 //   submitScore(board, value, { lowerIsBetter, name, extra, min, max }) -> { ok, rank, best, improved, queued? }
 //   getTop(board, n = 10, { lowerIsBetter }) -> { ok, rows:[{ rank, name, value, me, extra, t }], me?, stale? }
 //   listItems(coll) -> { ok, items:[{ id, o, t, u, mine, ...meta }], stale? }
@@ -284,15 +286,20 @@ export function createPlatyfyOnline(cfg = {}) {
     ident.name = c.name; saveIdent();
     return { ok: true, name: c.name };
   }
-  async function claimName(raw) {
+  // opts.mine: older player ids of this same player (a restored save, PLATYPUS src/save.js): a name held by one of
+  // them is this player's, so it moves to the current id instead of answering "taken". Ids are PUBLIC (every name
+  // record holds one), so a caller must only pass ids it got from this device or from a record only the player's
+  // own devices write (PLATYPUS: the encrypted cloud backup) - never from anything a stranger could hand over.
+  async function claimName(raw, opts) {
     const c = checkName(raw);
     if (!c.ok) return { ok: false, reason: c.reason === "rude" ? "rude" : "invalid" };
     const key = nameKey(c.name);
+    const mine = opts && Array.isArray(opts.mine) ? opts.mine.filter((x) => typeof x === "string" && /^[0-9a-f]{12}$/.test(x)) : [];
     const w = await writeKey(key, {
       // the OLDEST record of a name wins; a racing duplicate is not merged
       merge: (d) => d,
       mutate: (d) => {
-        if (d && typeof d.o === "string" && d.o !== ident.o) return { abort: { ok: false, reason: "taken" } };
+        if (d && typeof d.o === "string" && d.o !== ident.o && mine.indexOf(d.o) < 0) return { abort: { ok: false, reason: "taken" } };
         if (d && d.o === ident.o && d.n === c.name) return undefined;
         return { v: 1, o: ident.o, n: c.name, t: Date.now() };
       },
@@ -546,6 +553,38 @@ export function createPlatyfyOnline(cfg = {}) {
       return { ok: true };
     } catch (e) { return NET; }
   }
+  // ---- a tiny private key-value store (PLATYPUS cloud saves): values are opaque JSON <= 4 KB, keys P + sub.
+  // kvGet(sub) -> { ok, data (null = none), id } ; kvPut(sub, value) -> { ok } (read, overwrite, verify) ;
+  // kvBeacon(sub, value) -> true when a keepalive overwrite of a record this device already knows was sent (pagehide)
+  const KV_SUB = /^[a-z0-9][a-z0-9:_-]{0,40}$/;
+  async function kvGet(sub) {
+    try {
+      if (typeof sub !== "string" || !KV_SUB.test(sub)) return { ok: false, reason: "invalid" };
+      const r = await readKey(P + sub);
+      if (!r.ok) return NET;
+      return { ok: true, data: r.data, id: r.id };
+    } catch (e) { return NET; }
+  }
+  async function kvPut(sub, value) {
+    try {
+      if (typeof sub !== "string" || !KV_SUB.test(sub) || !value || typeof value !== "object") return { ok: false, reason: "invalid" };
+      const stamp = JSON.stringify(value);
+      const w = await writeKey(P + sub, { mutate: () => value, verify: (d) => JSON.stringify(d) === stamp, maxBytes: 4000 });
+      return w.ok ? { ok: true } : w;
+    } catch (e) { return NET; }
+  }
+  function kvBeacon(sub, value) {
+    try {
+      const key = P + sub, id = ids[key];
+      if (!id || typeof fetch !== "function" || typeof sub !== "string" || !KV_SUB.test(sub)) return false;
+      const code = JSON.stringify(value);
+      if (code.length > 4000) return false;
+      // text/plain: a simple request (no preflight), so it survives the page going away; the relay parses it as JSON
+      fetch(BASE + "/api/games", { method: "POST", keepalive: true, headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify({ token: TOKEN, name: key, code, visibility: "private", gameId: id }) }).catch(() => {});
+      return true;
+    } catch (e) { return false; }
+  }
   async function ping() {
     try { const r = await req("GET", "/api/games?limit=1&q=" + encodeURIComponent(P + "ping") + "&token=" + TOKEN); return r.ok && r.data && Array.isArray(r.data.games) ? { ok: true } : NET; }
     catch (e) { return NET; }
@@ -553,7 +592,7 @@ export function createPlatyfyOnline(cfg = {}) {
 
   return {
     getName, setName, claimName, isClaimed, getId: () => ident.o, ensureName: (n) => ensureName(n).catch(() => NET),
-    submitScore, getTop, listItems, getItem, putItem, patchMeta, deleteItem, ping, flush: () => flush(),
+    submitScore, getTop, listItems, getItem, putItem, patchMeta, deleteItem, ping, flush: () => flush(), kvGet, kvPut, kvBeacon,
     // tests / admin tools only (node): raw keyed access and cleanup of a test prefix
     _raw: { readKey, writeKey, deleteKey, search, prefix: P },
   };
@@ -564,5 +603,6 @@ const def = createPlatyfyOnline((typeof globalThis !== "undefined" && globalThis
 export const getName = def.getName, setName = def.setName, claimName = def.claimName, isClaimed = def.isClaimed, getId = def.getId;
 export const ensureName = def.ensureName, submitScore = def.submitScore, getTop = def.getTop, flush = def.flush;
 export const listItems = def.listItems, getItem = def.getItem, putItem = def.putItem, patchMeta = def.patchMeta, deleteItem = def.deleteItem, ping = def.ping;
+export const kvGet = def.kvGet, kvPut = def.kvPut, kvBeacon = def.kvBeacon;
 export default def;
 export { cleanName };

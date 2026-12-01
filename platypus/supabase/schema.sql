@@ -26,7 +26,7 @@ create table if not exists public.allowed_words (word text primary key);
 create table if not exists public.runs (
   id          uuid primary key default gen_random_uuid(),
   player_id   uuid not null references public.players(id) on delete cascade,
-  level       int  not null check (level between 1 and 13),
+  level       int  not null check (level between 1 and 17),
   hard        boolean not null default false,
   started_at  timestamptz not null default now(),
   used        boolean not null default false
@@ -35,12 +35,17 @@ create index if not exists runs_player_idx on public.runs (player_id, started_at
 
 create table if not exists public.times (
   player_id   uuid not null references public.players(id) on delete cascade,
-  level       int  not null check (level between 1 and 13 and level <> 4),
+  level       int  not null check (level between 1 and 17 and level <> 4),
   ms          int  not null check (ms > 0),
   at          timestamptz not null default now(),
   primary key (player_id, level)                    -- best time only
 );
 create index if not exists times_level_ms_idx on public.times (level, ms, at);
+-- LEVELS4.md A9: a database made from an older copy of this file still has the 1..13 checks; widen them to 1..17
+alter table public.runs drop constraint if exists runs_level_check;
+alter table public.runs add constraint runs_level_check check (level between 1 and 17);
+alter table public.times drop constraint if exists times_level_check;
+alter table public.times add constraint times_level_check check (level between 1 and 17 and level <> 4);
 
 create table if not exists public.coins (
   player_id   uuid primary key references public.players(id) on delete cascade,
@@ -58,8 +63,13 @@ create table if not exists public.level_rules (
 );
 insert into public.level_rules (level, min_ms) values
   (1, 45000), (2, 60000), (3, 60000), (5, 90000), (6, 120000), (7, 180000),
-  (8, 150000), (9, 200000), (10, 240000), (11, 300000), (12, 360000), (13, 420000)
+  (8, 150000), (9, 200000), (10, 240000), (11, 300000), (12, 360000), (13, 420000),
+  (14, 240000), (15, 240000), (16, 256000), (17, 83000)
 on conflict (level) do nothing;
+-- 14-17 from the builders' measured bot runs (about 70 % of the fastest; LEVELS4.md D2). 14 keeps its placeholder (no
+-- cutscene-skipped bot run was measured; its games alone take minutes). The update fixes a database made with the old placeholders.
+update public.level_rules set min_ms = v.m from (values (15, 240000), (16, 256000), (17, 83000)) as v(l, m)
+  where level = v.l and min_ms <> v.m;
 
 -- level 4: the most coins one show can pay (measured by tools/playtest-online.cjs: a perfect HARD show pays about
 -- 2650 with the finale; a normal show pays far less than 700) and the shortest real show.
@@ -213,7 +223,7 @@ create or replace function public.start_run(p_token text, p_level int, p_hard bo
 language plpgsql volatile security definer set search_path = public as $$
 declare pid uuid; rid uuid;
 begin
-  if p_token is null or p_token !~ '^[0-9a-f]{64}$' or p_level is null or p_level not between 1 and 13 then
+  if p_token is null or p_token !~ '^[0-9a-f]{64}$' or p_level is null or p_level not between 1 and 17 then
     return json_build_object('ok', false, 'reason', 'invalid'); end if;
   pid := platy_player(p_token);
   if pid is null then

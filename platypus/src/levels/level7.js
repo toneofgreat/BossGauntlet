@@ -717,6 +717,7 @@ export function createLevel(ctx) {
     objText = null;
     goal(null); clearTools();
     player.enabled = false;
+    ui.showHud(false); // a cutscene: no HUD (and no "levels" button) under the skip pill; beginFlight brings it back
     heliCol.on = false;
     ctx.vehicle.enter(craft, { seat: craft.seat });
     craft.locked = true;
@@ -1010,6 +1011,10 @@ export function createLevel(ctx) {
     step = "end";
     sect++;
     const g = gen;
+    // the level is won from this moment: saved now (a crash or a stray tap during the ending cannot lose it), and
+    // the "levels" button is gone until the COMPLETE card (main.js recordWin / guardMenu)
+    if (ctx.markWon) ctx.markWon();
+    ui.flight.show(false);
     player.enabled = false;
     craft.locked = true;
     A("warnBeep", false); A("searchlightHum", 0);

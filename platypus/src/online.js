@@ -13,6 +13,10 @@
 //
 // Identity: a 32-byte random token (hex) in localStorage["platypus.online.v1"] = { token, id, name }. The server keeps
 // only sha256(token). The token travels only inside POST bodies, never in a URL.
+// cfg.store (src/save.js): every identity change (name, token, platyfy id) is also written into the save document,
+// which keeps redundant copies and a cloud backup; ready() first waits for the store (so an identity brought back
+// from IndexedDB / a save code is in place before platyfy-online.js reads it), and a name held by one of this
+// player's older ids is claimed back instead of being "taken".
 import * as CFG from "./online-config.js";
 import { checkName, cleanName } from "./names.js";
 
@@ -50,18 +54,56 @@ export function createOnline(cfg) {
   const isOn = () => configured && (live === "yes" || (live === "fb" && !!fb));
   const OFF = Object.freeze({ ok: false, offline: true, reason: "offline" });
 
-  const me = lsGet(ID_KEY) || {};
-  const ident = { token: typeof me.token === "string" && /^[0-9a-f]{64}$/.test(me.token) ? me.token : "", id: me.id || "", name: me.name || "" };
+  const store = (cfg && cfg.store) || null;
+  const ident = { token: "", id: "", name: "" };
   let localName = "";
-  { const n = lsGet(NAME_KEY); if (typeof n === "string" && checkName(n).ok) localName = cleanName(n); }
-  if (!localName && ident.name) localName = ident.name;
+  // from this device's keys, then from the save document (which may hold what the keys lost)
+  function loadIdent() {
+    const me = lsGet(ID_KEY) || {};
+    if (typeof me.token === "string" && /^[0-9a-f]{64}$/.test(me.token)) { ident.token = me.token; ident.id = me.id || ""; ident.name = me.name || ""; }
+    { const n = lsGet(NAME_KEY); if (typeof n === "string" && checkName(n).ok) localName = cleanName(n); }
+    if (!localName && ident.name) localName = ident.name;
+    const d = store && store.doc;
+    if (d) {
+      if (d.tok && d.tok !== ident.token) { ident.token = d.tok; ident.id = d.rid || ""; ident.name = d.rname || ""; }
+      if (d.name) localName = d.name;
+    }
+  }
+  loadIdent();
+  // the save changed under us (the cloud backup, another tab, a restore): follow its name and identity at once, and
+  // claim a name that came back that way (so a restored player is never asked "Pick a name")
+  let followP = null, lastOs = store && store.doc ? (store.doc.os || []).join(",") : "";
+  if (store && store.onChange) {
+    try {
+      store.onChange((d) => {
+        if (!d) return;
+        let changed = false;
+        const osNow = (d.os || []).join(",");
+        // a former id arrived (the cloud backup after an offline restore): a name that was "taken" may be ours after all
+        if (osNow !== lastOs) { lastOs = osNow; if (needsName === "taken" && osNow) changed = true; }
+        if (d.tok && d.tok !== ident.token) { ident.token = d.tok; ident.id = d.rid || ""; ident.name = d.rname || ""; lsSet(ID_KEY, { token: ident.token, id: ident.id, name: ident.name }); changed = true; }
+        if (d.name !== localName && (d.name || d.nameT)) { localName = d.name; lsSet(NAME_KEY, localName); needsName = ""; changed = true; }
+        if (changed && localName && !followP && !readyP && isOn() && !api.claimed) {
+          followP = (async () => {
+            try {
+              const r = live === "fb" ? await fbName(localName) : await rpc("name", { token: token(), name: localName });
+              refused(applyNameResult(r, localName), localName);
+            } catch (e) { quiet("follow", e); }
+            followP = null;
+          })();
+        }
+      });
+    } catch (e) { quiet("store", e); }
+  }
+  const report = (x) => { if (store) { try { store.setIdentity(x); } catch (e) { quiet("store", e); } } };
+  const reportFb = () => { if (fb) report({ o: fb.getId(), pcl: fb.isClaimed() ? fb.getName() : "" }); };
   const runs = Object.create(null);  // level -> { id, hard }
   let readyP = null;
   let needsName = "";                 // "taken" when the stored name turned out to be someone else's
 
-  function saveIdent() { lsSet(ID_KEY, { token: ident.token, id: ident.id, name: ident.name }); }
+  function saveIdent() { lsSet(ID_KEY, { token: ident.token, id: ident.id, name: ident.name }); report({ tok: ident.token, rid: ident.id, rname: ident.name }); }
   function token() { if (!ident.token) { ident.token = newToken(); saveIdent(); } return ident.token; }
-  function setLocalName(n) { localName = n || ""; lsSet(NAME_KEY, localName); }
+  function setLocalName(n, clear) { localName = n || ""; lsSet(NAME_KEY, localName); if (localName || clear) report({ name: localName, clear: !!clear }); }
 
   // ---- transport ----
   // -> { ok: true, data } | { ok: false, reason: "offline" (404) | "network" | "http", status }
@@ -113,7 +155,7 @@ export function createOnline(cfg) {
         if (live === "no" && fallback) {
           const m = await import(new URL(fallback, import.meta.url).href);
           const p = await m.ping();
-          if (p && p.ok) { fb = m; live = "fb"; quiet("relay has no platypus endpoints: using platyfy-online.js"); }
+          if (p && p.ok) { fb = m; live = "fb"; reportFb(); quiet("relay has no platypus endpoints: using platyfy-online.js"); }
         }
       } catch (e) { quiet("probe", e); }
       probeP = null;
@@ -152,21 +194,41 @@ export function createOnline(cfg) {
     if (r && r.id && !ident.id) { ident.id = String(r.id); saveIdent(); }
     return { ok: false, reason };
   }
+  // a SAVED name the server refused on a later claim (ready, the follow listener, a submit). The usual cause: a rename
+  // whose answer never came (the tab was killed, the network dropped) to a name someone else holds. The player keeps
+  // the name the server last confirmed as theirs (relay: ident.name = rname; fallback: pcl) instead of being asked
+  // to pick a new one; only a player with no confirmed name sees the "taken" dialog.
+  function refused(a, name) {
+    if (!a || a.ok || (a.reason !== "taken" && a.reason !== "rude" && a.reason !== "invalid")) return;
+    if (localName !== name) return; // the player typed another name meanwhile
+    const d = store && store.doc;
+    for (const back of [ident.name, d && d.pcl, d && d.rname]) {
+      if (back && back !== name && checkName(back).ok) { setLocalName(cleanName(back)); needsName = ""; quiet("name refused, kept", back); return; }
+    }
+    if (a.reason === "taken") needsName = "taken";
+  }
   // the fallback's claim, in the relay's answer shape
   async function fbName(name) {
-    const r = await fb.claimName(name);
-    if (r && r.ok) return { ok: true, id: fb.getId(), name: r.name };
+    const r = await fb.claimName(name, { mine: store ? store.formerIds() : [] });
+    if (r && r.ok) { reportFb(); return { ok: true, id: fb.getId(), name: r.name }; }
     return { ok: false, reason: (r && r.reason) || "network" };
   }
-  // one endpoint claims a first name and renames (the server knows which this token needs)
+  // one endpoint claims a first name and renames (the server knows which this token needs).
+  // The typed name is SAVED FIRST (the save doc, every copy, durably) and only then sent: a tab killed or closed
+  // while the server is slow keeps it, and the next load claims it (ready). If the server refuses it (taken, rude,
+  // too fast) the name the player had before comes back.
   async function sendName(raw) {
     const c = checkName(raw);
     if (!c.ok) return { ok: false, reason: c.reason === "rude" ? "rude" : "invalid" };
-    if (!isOn()) { setLocalName(c.name); return { ok: false, offline: true, reason: "offline", name: c.name }; }
+    const prev = localName, prevNeeds = needsName;
+    setLocalName(c.name);
+    if (!isOn()) return { ok: false, offline: true, reason: "offline", name: c.name };
     const r = live === "fb" ? await fbName(c.name) : await rpc("name", { token: token(), name: c.name });
-    if (!r.ok && r.reason === "offline") { setLocalName(c.name); return { ok: false, offline: true, reason: "offline", name: c.name }; }
-    if (!r.ok && r.reason === "network") { setLocalName(c.name); return { ok: false, reason: "network", name: c.name }; }
-    return applyNameResult(r, c.name);
+    if (!r.ok && r.reason === "offline") return { ok: false, offline: true, reason: "offline", name: c.name };
+    if (!r.ok && r.reason === "network") return { ok: false, reason: "network", name: c.name };
+    const a = applyNameResult(r, c.name);
+    if (!a.ok && localName === c.name && prev !== c.name) { setLocalName(prev, !prev); needsName = prevNeeds; }
+    return a;
   }
 
   // level 4 = the coins board. One POST: the top 100 and (when this device has a name) the caller's own row.
@@ -208,7 +270,7 @@ export function createOnline(cfg) {
       ? { lowerIsBetter: false, name: localName, min: 0, max: COINS_MAX, extra: { h: hard ? 1 : 0 } }
       : { lowerIsBetter: true, name: localName, min: 1000, max: RUN_MAX_MS });
     if (r.ok) { delete runs[level]; return { ok: true, rank: r.rank | 0, best: r.best | 0 }; }
-    if (r.reason === "taken") { needsName = "taken"; return { ok: false, reason: "noname" }; }
+    if (r.reason === "taken") { refused({ ok: false, reason: "taken" }, localName); return { ok: false, reason: "noname" }; }
     delete runs[level];
     return { ok: false, reason: r.reason || "network", queued: !!r.queued };
   }
@@ -229,13 +291,13 @@ export function createOnline(cfg) {
       if (readyP) return readyP;
       readyP = (async () => {
         try {
+          if (store) { await store.ready(); loadIdent(); }
           await probe();
           if (isOn()) {
             token();
             if (localName && ident.name !== localName) {
               const r = live === "fb" ? await fbName(localName) : await rpc("name", { token: ident.token, name: localName });
-              const a = applyNameResult(r, localName);
-              if (!a.ok && a.reason === "taken") needsName = "taken";
+              refused(applyNameResult(r, localName), localName);
             }
             if (isOn()) await flush();
           }

@@ -15,6 +15,8 @@ import { createRunTimer, formatMs } from "./runtimer.js";
 import { createOnline } from "./online.js";
 import { checkName, nameHint, randomName } from "./names.js";
 import { extendMenu } from "./ui.js";
+import { createSaveStore } from "./save.js";
+import { installSaveUI } from "./saveui.js";
 
 const LOADERS = [
   () => import("./levels/level1.js"),
@@ -30,17 +32,29 @@ const LOADERS = [
   () => import("./levels/level11.js"),
   () => import("./levels/level12.js"),
   () => import("./levels/level13.js"),
+  () => import("./levels/level14.js"),
+  () => import("./levels/level15.js"),
+  () => import("./levels/level16.js"),
+  () => import("./levels/level17.js"),
 ];
 
 const TAU = Math.PI * 2;
 const wrap = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-const progress = createProgress();
-const online = createOnline();
+// the save (src/save.js): redundant copies merged on load, a cloud backup, a save code. Progress and the online
+// identity (name, token, platyfy id) all live in it.
+const save = createSaveStore();
+const progress = createProgress(save);
+const online = createOnline({ store: save });
+// plain-http platyfy.com is another origin with its own storage: move to https and carry the save along in the hash
+if (location.protocol === "http:" && /(^|\.)platyfy\.com$/.test(location.hostname)) {
+  try { location.replace("https://" + location.host + location.pathname + location.search + save.carryOut()); } catch (e) { /* stay */ }
+}
 const runTimer = createRunTimer();
 let menuClick = null; // the UI click sound, once the audio exists
 const ui = extendMenu(extendUI(createUI()), { progress, online, checkName, nameHint, randomName, formatMs, click() { if (menuClick) menuClick(); } });
+const sui = installSaveUI(ui, { save, progress, online, click() { if (menuClick) menuClick(); } });
 const canvas = document.getElementById("scene");
 const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
 if (coarse) ui.enableTouch();
@@ -204,18 +218,27 @@ function boot() {
   const cam = { yaw: 0, pitch: 0.42, dist: 9, wantDist: 3.7, tx: 0, ty: 0.4, tz: 0, manualT: 0, minDist: 2.2, maxDist: 6.5 };
   function floorAt(x, z) {
     if (!world) return 0;
-    const h = world.heightAt(x, z);
+    let h = world.heightAt(x, z);
+    // (LEVELS4.md A6) a world over the void may answer a large negative number; never -Infinity or NaN
+    if (world.fallOff && !(h > -1000)) h = -1000;
     if (!world.waterAt) return h;
     const w = world.waterAt(x, z) - 0.1; // paddle with the back out of the water
     return w > h ? w : h;
   }
   const auto = { on: false, x: 0, z: 0, speed: 1, then: null, face: null };
+  // A6: world.killY fires world.onFall() once until the next teleport; coyote time after walking off a ledge
+  let fallArmed = true, coyoteT = 0;
+  const carry = { dx: 0, dy: 0, dz: 0 };
   const player = {
     x: 0, y: 0, z: 0, yaw: 0, vy: 0, grounded: true, speed: 0, maxSpeed: 3.0, turn: 0, moving: false,
     lock: 0, face: null, kx: 0, kz: 0, invuln: 0, enabled: false, inWater: false, pitch: 0, roll: 0, airT: 0,
     hidden: false, scripted: false, flicker: false, canJump: true, canDive: true, swimming: false, diving: false, diveDepth: 0, carrying: false,
+    // LEVELS4.md A6 opt-ins (reset by resetPlayer; the defaults are the old constants): jump speed, gravity, the
+    // knock-back damping while airborne
+    jumpV: 6.0, gravity: 17, kDampAir: 7,
     teleport(x, z, yaw) {
       this.x = x; this.z = z; if (yaw !== undefined) this.yaw = yaw;
+      fallArmed = true; coyoteT = 0;
       this.vy = 0; this.grounded = true; this.speed = 0; this.kx = this.kz = 0; this.lock = 0;
       this.swimming = this.diving = false; auto.on = false;
       this.y = floorAt(x, z);
@@ -237,6 +260,7 @@ function boot() {
     player.maxSpeed = 3; player.enabled = false; player.lock = 0; player.face = null; player.invuln = 0; player.kx = player.kz = 0;
     player.hidden = player.scripted = player.flicker = player.carrying = false; player.canJump = player.canDive = true;
     player.swimming = player.diving = player.inWater = false; player.pitch = player.roll = 0; player.vy = 0; player.grounded = true; player.speed = 0;
+    player.jumpV = 6.0; player.gravity = 17; player.kDampAir = 7; fallArmed = true; coyoteT = 0;
     auto.on = false;
     cam.yaw = 0; cam.pitch = 0.42; cam.wantDist = 3.7; cam.dist = 9; cam.manualT = 0; cam.minDist = 2.2; cam.maxDist = 6.5;
   }
@@ -598,7 +622,71 @@ function boot() {
   bindButton(ui.el.action, doInteract, "interact");
   for (let i = 0; i < ui.el.trk.length; i++) bindButton(ui.el.trk[i], () => act("trick" + (i + 1)), "trick" + (i + 1));
   bindButton(cinema.skipEl, () => { inp.skipHeld = true; }, "skip", true);
-  ui.el.menuBtn.addEventListener("click", () => { if (mode === "level") { audio.uiClick(); leave(false); } });
+  // a short tap on the skip pill arms it ("tap again to skip"); holding still skips as before
+  let skipDownT = -1;
+  cinema.skipEl.addEventListener("pointerdown", () => { skipDownT = performance.now(); });
+  cinema.skipEl.addEventListener("pointerup", () => { if (skipDownT >= 0 && performance.now() - skipDownT < 350) cinema.tapSkip(); skipDownT = -1; });
+  // invisible under the black skip fade, the moment a cutscene ended: one more tap on "skip" quit the level unbeaten
+  // (the owner's "skip sends you to the home screen"). A second tap on the same corner was not enough either: a child
+  // who keeps tapping "skip" taps it twice. So now:
+  //   - it is hidden during every cutscene, fade, end card, respawn, the 2 s after a cutscene and a won ending;
+  //   - a tap on it NEVER leaves: it opens a "Leave this level?" card in the middle of the screen. "Keep playing"
+  //     is the big button; "Leave level" sits away from the corner and only works 0.7 s after the card opened;
+  //     a tap anywhere else (the corner again, too) closes the card. Mashing the corner can only open and close it.
+  let menuQuietUntil = 0, menuHidden = false, wasCine = false, leaveOpenT = -1;
+  const leaveDlg = document.createElement("div");
+  leaveDlg.id = "leaveDlg"; leaveDlg.className = "modal"; leaveDlg.setAttribute("role", "dialog"); leaveDlg.setAttribute("aria-modal", "true"); leaveDlg.setAttribute("aria-labelledby", "leaveTtl");
+  leaveDlg.innerHTML = '<div class="mcard"><h2 id="leaveTtl">LEAVE THIS LEVEL?</h2><p class="sub">You go back to the level circles. Your place is kept: tap this level again and press CONTINUE.</p>' +
+    '<div class="mbtns"><button class="sec" id="leaveGo" type="button">Leave level</button><button class="pri" id="leaveStay" type="button">Keep playing</button></div></div>';
+  document.body.appendChild(leaveDlg);
+  const leaveGo = leaveDlg.querySelector("#leaveGo"), leaveStay = leaveDlg.querySelector("#leaveStay");
+  const leaveOpen = () => leaveDlg.classList.contains("on");
+  function closeLeave() {
+    if (!leaveOpen()) return;
+    leaveDlg.classList.remove("on"); leaveOpenT = -1;
+    try { canvas.focus && canvas.focus(); } catch (e) { /* ignore */ }
+  }
+  function openLeave() {
+    if (leaveOpen()) return;
+    releaseInput();
+    const c = progress.current, kept = !!c && c.lv === activeN && !NO_RESUME[activeN];
+    leaveDlg.querySelector(".sub").textContent = kept
+      ? "You go back to the level circles. Your place is kept: tap this level again and press CONTINUE."
+      : "You go back to the level circles. You can play this level again any time.";
+    leaveOpenT = performance.now();
+    leaveGo.disabled = true;
+    setTimeout(() => { leaveGo.disabled = false; }, 700);
+    leaveDlg.classList.add("on");
+    setTimeout(() => { try { leaveStay.focus(); } catch (e) { /* ignore */ } }, 30);
+  }
+  leaveStay.addEventListener("click", (e) => { e.stopPropagation(); audio.uiClick(); closeLeave(); });
+  leaveGo.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (leaveOpenT < 0 || performance.now() - leaveOpenT < 700 || mode !== "level" || menuHidden) return;
+    audio.uiClick(); closeLeave(); leave(false);
+  });
+  // the backdrop (and so the corner where "‹ levels" sits) closes the card
+  leaveDlg.addEventListener("pointerdown", (e) => { if (e.target === leaveDlg) { e.preventDefault(); closeLeave(); } });
+  leaveDlg.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") { e.preventDefault(); closeLeave(); }
+  });
+  leaveDlg.addEventListener("keyup", (e) => e.stopPropagation());
+  ui.el.menuBtn.addEventListener("click", () => {
+    if (mode !== "level" || menuHidden) return;
+    audio.uiClick();
+    openLeave();
+  });
+  function guardMenu(raw) {
+    const cine = cinema.playing;
+    if (wasCine && !cine) menuQuietUntil = time.real + 2;
+    wasCine = cine;
+    // (wonN: the level's ending has started - it is already saved as beaten; leaving now would only skip the card)
+    const hide = mode !== "level" || cine || cinema.faded > 0.02 || ui.el.victory.classList.contains("on") || time.real < menuQuietUntil || checkpointBusy() || wonN === activeN;
+    if (hide !== menuHidden) { menuHidden = hide; document.body.classList.toggle("nomenu", hide); }
+    if (hide && leaveOpen()) closeLeave();
+  }
+  const checkpointBusy = () => !!svc.checkpoint.respawning;
 
   window.addEventListener("resize", () => {
     renderer.setPixelRatio(pr);
@@ -608,7 +696,6 @@ function boot() {
   });
 
   // ---- player physics ----
-  const GRAV = 17, JUMP_V = 6.0;
   const anim = { speed: 0, maxSpeed: 3, grounded: true, vy: 0, turn: 0, moving: false, time: 0, swimming: false, diving: false, carrying: false, inWater: false };
   let last = 0;
   let fps = 60, frames = 0;
@@ -668,8 +755,13 @@ function boot() {
     const ox = player.x, oz = player.z;
     player.x += (Math.sin(player.yaw) * player.speed + player.kx) * dt;
     player.z += (Math.cos(player.yaw) * player.speed + player.kz) * dt;
-    const damp = Math.exp(-7 * dt);
+    const damp = Math.exp(-(player.grounded ? 7 : player.kDampAir) * dt);
     player.kx *= damp; player.kz *= damp;
+    // A6: a platform that moves carries the player standing on it (optional for the world)
+    if (world.carryAt && player.grounded) {
+      carry.dx = carry.dy = carry.dz = 0;
+      if (world.carryAt(player.x, player.z, carry)) { player.x += carry.dx; player.z += carry.dz; player.y += carry.dy; }
+    }
 
     for (let pass = 0; pass < 2; pass++) {
       const list = pass === 0 ? world.colliders : colliders;
@@ -727,12 +819,17 @@ function boot() {
       player.pitch += ((Math.abs(want - player.y) > 0.05 ? (want < player.y ? 0.5 : -0.4) : 0) - player.pitch) * k;
       player.roll += (0 - player.roll) * k;
       player.vy = 0;
+    } else if (player.grounded && world.fallOff && h < player.y - 0.35) {
+      // A6: walked off an edge - fall (a jump still works for a moment: coyote time)
+      player.grounded = false; player.vy = 0; player.airT = 0;
+      coyoteT = world.coyote !== undefined ? world.coyote : 0.1;
     } else if (player.grounded) {
       if (player.swimming) { player.swimming = player.diving = false; if (world.onSwim) world.onSwim(false, player.x, player.z); if (active && active.onSwim) active.onSwim(false); }
-      const hF = floorAt(player.x + s * 0.3, player.z + c * 0.3);
-      const hB = floorAt(player.x - s * 0.3, player.z - c * 0.3);
-      const hL = floorAt(player.x + c * 0.16, player.z - s * 0.16);
-      const hR = floorAt(player.x - c * 0.16, player.z + s * 0.16);
+      let hF = floorAt(player.x + s * 0.3, player.z + c * 0.3);
+      let hB = floorAt(player.x - s * 0.3, player.z - c * 0.3);
+      let hL = floorAt(player.x + c * 0.16, player.z - s * 0.16);
+      let hR = floorAt(player.x - c * 0.16, player.z + s * 0.16);
+      if (world.fallOff) { const lo = h - 0.35; if (hF < lo) hF = lo; if (hB < lo) hB = lo; if (hL < lo) hL = lo; if (hR < lo) hR = lo; } // the void beside a platform is not a slope
       const body = Math.max(h, (hF + hB) * 0.5);
       player.y += (body - player.y) * Math.min(1, dt * 22);
       const k = Math.min(1, dt * 10);
@@ -742,8 +839,8 @@ function boot() {
       if (inp.jumpT > 0 && free && player.canJump) {
         inp.jumpT = 0;
         player.grounded = false;
-        player.vy = JUMP_V;
-        player.airT = 0;
+        player.vy = player.jumpV;
+        player.airT = 0; coyoteT = 0;
         platypus.jump();
         audio.jump();
         if (world.onJump) world.onJump(player.x, player.z, h);
@@ -751,7 +848,17 @@ function boot() {
       }
     } else {
       player.airT += dt;
-      player.vy -= GRAV * dt;
+      if (coyoteT > 0) {
+        coyoteT -= dt;
+        if (inp.jumpT > 0 && free && player.canJump) {
+          inp.jumpT = 0; coyoteT = 0;
+          player.vy = player.jumpV; player.airT = 0;
+          platypus.jump(); audio.jump();
+          if (world.onJump) world.onJump(player.x, player.z, player.y);
+          if (active && active.onJump) active.onJump();
+        }
+      }
+      player.vy -= player.gravity * dt;
       player.y += player.vy * dt;
       const k = Math.min(1, dt * 6);
       player.pitch += (clamp(-player.vy * 0.035, -0.26, 0.16) - player.pitch) * k;
@@ -761,12 +868,15 @@ function boot() {
         player.y = h;
         player.grounded = true;
         player.vy = 0;
+        coyoteT = 0;
         platypus.land(impact);
         if (world.onLand) world.onLand(player.x, player.z, h, impact, player.inWater || canSwim);
         if (active && active.onLand) active.onLand(impact);
       }
     }
 
+    // A6: below the world's kill height -> world.onFall() once (re-armed by teleport)
+    if (world.killY !== undefined && fallArmed && player.y < world.killY) { fallArmed = false; if (world.onFall) world.onFall(); }
     g.position.set(player.x, player.y, player.z);
     g.rotation.set(player.pitch, player.yaw, player.roll);
     // blink while invulnerable after a hit
@@ -901,6 +1011,8 @@ function boot() {
     }
     if (active && mode !== "menu") active.update(dt, time.now);
     idleNudge(raw);
+    guardMenu(raw);
+    trackResume(raw);
     if (world && world.update) world.update(dt, time.now, player.x, player.z);
     fx.update(dt, time.now);
     updateCamera(dt, raw);
@@ -932,6 +1044,7 @@ function boot() {
     running = false;
     mode = "menu";
     active = null; activeN = 0;
+    pending = null; spotManual = false;
     timerGen++; timers.length = 0;
     colliders.length = 0;
     pick.clear();
@@ -978,22 +1091,102 @@ function boot() {
       const unlockedNow = progress.addL4Win(hard);
       const best = !practice && progress.setL4Coins(coins, hard);
       r = { level: 4, l4: true, coins, hard, ms, pb: best, practice, rank: live ? undefined : 0, hardUnlocked: unlockedNow };
+    } else if (pending && pending.board === false) {
+      // LEVELS4.md A4: an ending kept off the boards (16 secret, 17 lost1): the time is shown, never a PB, never sent
+      r = { level: n, ms, pb: false, practice, rank: 0, ending: pending.name, noBoard: true };
     } else {
       const pb = !practice && progress.setBest(n, ms);
       r = { level: n, ms, pb, practice, rank: live ? undefined : 0 };
+      if (pending) r.ending = pending.name;
     }
     runResult = r;
     ui.setRunResult(r);
     if (r.pb) { audio.coin(); if (music.stinger) music.stinger("discover"); }
     if (r.hardUnlocked) { setTimeout(() => { if (music.stinger) music.stinger("discover"); (audio.levelUnlock || audio.objective).call(audio); }, 1400); }
-    if (live) submitRun(r);
+    if (live && !r.noBoard) submitRun(r);
   }
   // the stop points: the level's end card, or (levels without one) the moment it completes
+  // THE WIN IS SAVED THE MOMENT IT HAPPENS: when a level's ending starts (ctx.markWon), its COMPLETE card or end card
+  // appears - not when Continue is clicked. A crash, a closed tab or a stray tap during the ending can no longer
+  // lose a beaten level. leave(true) later plays the unlock animation from the remembered result.
+  let wonN = 0, wonUnlock = 0, wonBadge = 0;
+  // LEVELS4.md A4: the ending the level declared for this run (ctx.setEnding), null = the plain old behaviour
+  let pending = null;
+  const BADGE = { "16": "secret", "17": "won1" }; // endings with a badge on their circle (a hat, a silver star)
+  function recordWin() {
+    if ((mode !== "level" && mode !== "leaving") || !activeN || wonN === activeN) return;
+    const first = progress.beaten.indexOf(true) < 0;
+    wonN = activeN;
+    wonBadge = 0;
+    if (pending) {
+      if (progress.setEnding(activeN, pending.name) && BADGE[activeN] === pending.name) wonBadge = activeN;
+      wonUnlock = progress.beat(activeN, { beat: pending.beat !== false, unlock: pending.unlock !== false });
+    } else wonUnlock = progress.beat(activeN);
+    if (first && progress.beaten.indexOf(true) >= 0) sui.firstWin();
+  }
+  // ctx.setEnding(name, { unlock = true, board = true, beat = true }): call once, before the level's end card
+  function setEnding(name, o) {
+    if (mode !== "level" || !activeN || typeof name !== "string" || !/^[a-z0-9_]{1,20}$/i.test(name)) return false;
+    if (wonN === activeN) {
+      // too late to change what the win did; still record which ending it was
+      console.warn("ctx.setEnding(" + name + ") after the win was saved: call it before the end card");
+      progress.setEnding(activeN, name);
+      return false;
+    }
+    pending = { name, unlock: !(o && o.unlock === false), board: !(o && o.board === false), beat: !(o && o.beat === false) };
+    return true;
+  }
+  ctx.setEnding = setEnding;
+  Object.defineProperty(ctx, "ending", { get: () => (pending ? pending.name : null), enumerable: true }); // the pending ending's name
+  // ctx.saveSpot(name): the level's own "continue from here" point (a skipTo name; LEVELS4.md A5). Once a level calls
+  // it, the engine stops guessing the spot from state().step for the rest of the run. saveSpot(null) = no spot.
+  let spotManual = false;
+  ctx.saveSpot = (name) => {
+    if (mode !== "level" || !activeN || wonN === activeN || NO_RESUME[activeN]) return false;
+    spotManual = true;
+    if (name === null) { progress.clearCurrent(); return true; }
+    if (typeof name !== "string" || !/^[a-z0-9_]{1,24}$/i.test(name)) return false;
+    progress.setCurrent(activeN, name);
+    return true;
+  };
+  ctx.markWon = recordWin;
   const showComplete0 = ui.showComplete;
-  ui.showComplete = (o, cb) => { if (mode === "level") { finishRun(); resultOnCard = !!runResult; } else ui.setRunResult(null); showComplete0(o, cb); };
+  ui.showComplete = (o, cb) => { if (mode === "level") { recordWin(); finishRun(); resultOnCard = !!runResult; } else ui.setRunResult(null); showComplete0(o, cb); };
   ui.showVictory = (cb) => ui.showComplete(null, cb);
   const endCard0 = cinema.endCard;
-  cinema.endCard = (text, o, cb) => { if (mode === "level") finishRun(); return endCard0(text, o, cb); };
+  cinema.endCard = (text, o, cb) => { if (mode === "level") { recordWin(); finishRun(); } return endCard0(text, o, cb); };
+  // the level in progress, for "Continue" after a crash / reload: the level's current step (when it is one of its
+  // skipTo names) is saved whenever it changes, polled once a second
+  const NO_RESUME = { 1: true, 4: true }; // the tutorial and the coin show restart from the top
+  let resumeT = 0;
+  function trackResume(raw) {
+    if (mode !== "level" || !active || wonN === activeN || NO_RESUME[activeN] || spotManual) return;
+    resumeT -= raw;
+    if (resumeT > 0) return;
+    resumeT = 1;
+    let st = null;
+    try { st = active.state ? active.state().step : null; } catch (e) { st = null; }
+    const at = resumeStep(active, st);
+    if (at) progress.setCurrent(activeN, at);
+  }
+  function resumeStep(L, st) {
+    const S = L && L.STEPS;
+    if (!S || typeof st !== "string") return null;
+    const i = S.indexOf(st);
+    // not the opening (that is just a fresh start) and never the ending steps
+    if (i < 1 || i >= S.length - 2 || /^(intro|title|end|ending|done|win|poster|bows)$/.test(st)) return null;
+    return st;
+  }
+  function resumeLevel(n) {
+    const c = progress.current;
+    if (!c || c.lv !== n) return startLevel(n);
+    return startLevel(n).then((ok) => {
+      if (!ok || mode !== "level" || activeN !== n) return ok;
+      runTimer.markAssisted(); // a resumed run is not a leaderboard run
+      try { if (active.skipTo && active.skipTo(c.at)) ui.hint("Welcome back! You are where you left off.", 3.5); } catch (e) { console.error(e); }
+      return ok;
+    });
+  }
   const titleCard0 = cinema.titleCard;
   // the clock (re)starts from 0 when the level's title card has finished and control is first given
   cinema.titleCard = (o, cb) => titleCard0(o, () => {
@@ -1046,6 +1239,7 @@ function boot() {
       canvas.focus();
       runTimer.start(n, { hard });
       runBegan = false; resultOnCard = false; runResult = null; deferredSubmit = null;
+      wonN = 0; wonUnlock = 0; wonBadge = 0; resumeT = 3; pending = null; spotManual = false;
       ui.setRunResult(null);
       if (pauseHidden) runTimer.pause();
       if (pauseBlur) runTimer.pause();
@@ -1061,7 +1255,10 @@ function boot() {
     mode = "leaving";
     const n = activeN;
     if (beaten) finishRun(); else { runTimer.discard(); runResult = null; deferredSubmit = null; ui.setRunResult(null); }
-    const un = beaten ? progress.beat(n) : 0;
+    if (beaten) recordWin();
+    const un = beaten && wonN === n ? wonUnlock : 0;
+    const badge = beaten && wonN === n ? wonBadge : 0;
+    wonN = 0; wonUnlock = 0; wonBadge = 0;
     // Nothing else may own the fade from here: stop the respawn and any cutscene, then finish on a real-time
     // timer (a fade callback is replaced by any later fade call, which would strand the game in "leaving").
     const wasBlack = cinema.faded >= 1, d = wasBlack ? 0.05 : 0.7;
@@ -1073,25 +1270,49 @@ function boot() {
       try { if (active && active.exit) active.exit(); } catch (e) { console.error(e); }
       ui.setBlack(true, true);
       teardown();
-      ui.showMenu(progress, { unlock: un, onUnlock() { (audio.levelUnlock || audio.objective).call(audio); } });
+      ui.showMenu(progress, { unlock: un, badge, onUnlock() { (audio.levelUnlock || audio.objective).call(audio); } });
       // let the black cover paint once before it fades off the level select
       ui.after(0.12, () => ui.setBlack(false));
       if (beaten) afterMenu();
     });
   }
   // circle 4 with hard mode unlocked asks NORMAL or HARD first
+  // a level left in the middle (crash, closed tab, reload) asks CONTINUE or START OVER
   ui.onLevel((n) => {
     if (n === 4 && progress.l4hardUnlocked) { audio.resume(); audio.uiClick(); ui.chooseL4((hard) => startLevel(4, { hard })); return; }
+    const c = progress.current;
+    if (c && c.lv === n && !NO_RESUME[n]) { audio.resume(); audio.uiClick(); sui.chooseResume(n, (cont) => { if (cont) resumeLevel(n); else { progress.clearCurrent(); startLevel(n); } }); return; }
     startLevel(n);
   });
   ui.onLocked(() => { audio.resume(); audio.uiClick(); });
   menuClick = () => { audio.resume(); audio.uiClick(); };
   // names / leaderboards: claim a name saved while offline, retry queued scores; a name that turned out to be
   // taken asks for a new one
+  // never a bare "pick a new name" because of a crash: it first offers the save code that proves the name is theirs
   online.ready().then(() => {
     ui.refreshMenu();
-    if (online.needsName === "taken" && mode === "menu") ui.openNameDialog({ message: "That name is taken now - pick a new one" });
+    if (online.needsName === "taken" && mode === "menu") sui.openTaken(online.name);
   });
+
+  // ---- saving on the way out, and when the GPU or the page is lost ----
+  window.addEventListener("pagehide", () => save.flush({ beacon: true }));
+  document.addEventListener("visibilitychange", () => { if (document.hidden) save.flush({ beacon: true }); });
+  window.addEventListener("freeze", () => save.flush({ beacon: true }));
+  window.addEventListener("error", () => { try { save.flush(); } catch (e) { /* ignore */ } });
+  window.addEventListener("unhandledrejection", () => { try { save.flush(); } catch (e) { /* ignore */ } });
+  // a lost WebGL context (phones under memory pressure, a GPU reset) is no longer a frozen screen: the save is
+  // written, the game waits, and if the context does not come back a big button reloads into "Continue"
+  let lostT = 0;
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    save.flush({ beacon: true });
+    releaseInput();
+    runTimer.markAssisted();
+    sui.contextLost(true);
+    clearTimeout(lostT);
+    lostT = setTimeout(() => sui.contextLost("reload"), 3500);
+  }, false);
+  canvas.addEventListener("webglcontextrestored", () => { clearTimeout(lostT); sui.contextLost(false); }, false);
 
   ui.setReady();
   requestAnimationFrame(frame);
@@ -1103,7 +1324,8 @@ function boot() {
       s.mode = mode;
       s.levelN = activeN;
       s.running = running;
-      s.progress = { unlocked: progress.unlocked, beaten: progress.beaten.slice() };
+      s.progress = { unlocked: progress.unlocked, beaten: progress.beaten.slice(), current: progress.current, won: wonN, endings: { 16: progress.endings(16), 17: progress.endings(17) } };
+      s.ending = pending ? { ...pending } : null;
       s.player = { x: player.x, y: player.y, z: player.z, yaw: player.yaw, grounded: player.grounded, inWater: player.inWater, speed: player.speed, enabled: player.enabled, swimming: player.swimming, diving: player.diving };
       s.cam = { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, taken: camCtl.taken };
       s.cinema = { playing: cinema.playing, faded: cinema.faded, eye: cinema.eye.openness };
@@ -1121,6 +1343,7 @@ function boot() {
     },
     skipTo(name) { runTimer.markAssisted(); return active && active.skipTo ? active.skipTo(name) : false; },
     win() { runTimer.markAssisted(); if (active && active.win) active.win(); },
+    setEnding(name, o) { return setEnding(name, o); },
     startLevel,
     unlock(n) { runTimer.markAssisted(); progress.unlock(n); if (mode === "menu") ui.showMenu(progress); },
     unlockAll() { runTimer.markAssisted(); progress.unlock(LEVEL_COUNT); if (mode === "menu") ui.showMenu(progress); },
@@ -1129,7 +1352,7 @@ function boot() {
     quit() { leave(false); },
     tp(x, z, yaw) { runTimer.markAssisted(); player.teleport(x, z, yaw === undefined ? player.yaw : yaw); },
     look(yaw, pitch, dist) { cam.yaw = yaw; if (pitch !== undefined) cam.pitch = pitch; if (dist !== undefined) cam.wantDist = cam.dist = dist; cam.manualT = 1e9; },
-    ctx, player, cam, renderer, scene, camera, platypus, fx, audio, sun, hemi, ui, cinema, progress, music, svc, runTimer, online,
+    ctx, player, cam, renderer, scene, camera, platypus, fx, audio, sun, hemi, ui, cinema, progress, music, svc, runTimer, online, save, sui, resumeLevel,
     get world() { return world; },
   };
   ctx.debug = dbg; // levels may hang their own handles here (level 1 adds game, cushions, wizard, human, dummies)

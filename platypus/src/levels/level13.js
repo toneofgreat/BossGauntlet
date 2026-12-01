@@ -32,7 +32,7 @@ const CD = { sting: 0.45, slap: 0.75 };
 // THE ANCIENT GROVE (world "farlands"): a path over logs, the red-thread stones, giant old trees, the sunken
 // court with four rune stones, the centre stone, the sundial, and THE ROCK: FAR LANDS PORTAL.
 // =====================================================================================================
-function createGrove(ctx) {
+export function createGrove(ctx) {
   const THREE = ctx.THREE;
   const R = mulberry(0x13f4);
   const rr = (a, b) => a + (b - a) * R();
@@ -322,7 +322,7 @@ function createGrove(ctx) {
 // their heads; a robot form (metal sheen, a visor with red eyes and a cyan antenna).
 // =====================================================================================================
 const NEEDS = ["hunger", "clean", "happy", "sleepy"];
-function createBabies(ctx) {
+export function createBabies(ctx) {
   const THREE = ctx.THREE;
   const group = new THREE.Group(); group.name = "babies";
   const LOOK = [{ name: "Pebble", fur: 0x8a8a90 }, { name: "Fern", fur: 0x6a8a4a }, { name: "Dot", fur: 0x9a7a52 }];
@@ -479,7 +479,7 @@ const HOUSE_STAGES = [
   { label: "Thatch", n: 10, kinds: ["leaf"], time: "dusk" },
   { label: "Seal & beds", n: 15, kinds: ["mud", "moss", "lantern"], time: "dusk" },
 ];
-function createHouse(ctx, jungle) {
+export function createHouse(ctx, jungle) {
   const THREE = ctx.THREE;
   const group = new THREE.Group(); group.name = "house";
   const SITE = { x: 21, z: 61 };

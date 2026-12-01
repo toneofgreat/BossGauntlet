@@ -945,3 +945,41 @@ Measured by `tools/playtest.cjs` style runs (`renderer.info`) at each skipTo nam
    mode, Level 4 hard mode) + `supabase/schema.sql` + `SETUP.md`.
 3. Level 12 (`LIVE_RELEASED = 12`). 4. Level 13 (`LIVE_RELEASED = 13`).
 Each release: `timetravel/history.json` entry as for earlier levels.
+
+## E. The save system (STORY4.md save fix; applies to every level, 14-17 included)
+
+- `src/save.js` (documented at its top) holds one save document with redundant copies (2 localStorage keys,
+  IndexedDB, cookie, the legacy v1 keys, an encrypted cloud record) merged on load so progress never goes
+  backwards, plus the SAVE CODE / save link. `src/progress.js` keeps its old API on top of it; `src/saveui.js`
+  is the player-facing part (Save code / Restore save buttons, CONTINUE / START OVER, lost-screen cover).
+- A level is saved as BEATEN the moment its ending starts: `ui.showComplete` and `cinema.endCard` do it
+  automatically; a level whose ending runs for a while before either (a crash landing, a long cutscene) calls
+  `ctx.markWon()` when the ending starts (level 7 does). After that the "‹ levels" button stays hidden.
+- Per-level extra facts: `ctx.progress.setFlag(16, "secret")` / `ctx.progress.flag(16, "secret")` (small
+  integers, never lowered). LEVEL_COUNT can grow freely: the format is size-agnostic.
+- CONTINUE after a crash: the engine polls `state().step` once a second; when it is one of the level's `STEPS`
+  (not the first, not the last two, not intro/end/done...) it is saved, and CONTINUE starts the level and calls
+  `skipTo(step)`. So keep `state().step` equal to skipTo names at the resumable beats. Levels 1 and 4 never resume
+  (`NO_RESUME` in main.js).
+- "‹ levels" is hidden during any cutscene, fade, end card, respawn, for 2 s after a cutscene, and after
+  markWon. A tap on it never leaves: it opens a centred "Leave this level?" card (#leaveDlg) whose "Leave level"
+  button works only 0.7 s after it opened; a tap on the backdrop (the corner too) closes it. So no amount of tapping
+  the skip pill's corner can quit a level. Skip pills accept a hold (wall-clock 0.9 s) or two taps.
+- Other tabs: every write first merges the copy another tab wrote (and the "storage" event merges at once), so two
+  open tabs never erase each other. The save link and the cookie never carry the relay token; a #save= link only
+  prefills RESTORE; #carry= is accepted only with the one-time nonce this browser set on the http -> https move.
+  The shared platyfy-wide id ("platyfy.online.v1") is written only when it is missing. The cloud backup follows
+  online-config.js: an empty PLATY_FALLBACK means no save traffic at all.
+- The save code never changes by accident: a secret made while no copy could be read is saved as PROVISIONAL
+  (`sp: 1`, no code cookie, no cloud backup) until IndexedDB has really answered (a timeout is not an answer), and
+  any real secret wins over it in a merge, with that session's name and identity. IndexedDB is never written before
+  it has been read. A restored code is stamped (`secT`), so a stale tab or older copy can never put the old code back.
+- Names: a typed name is saved (every copy, durably) BEFORE the server is asked; a refusal (taken / rude) puts the
+  previous one back. online.js follows `store.onChange`, so a name or identity that arrives later (cloud sync, another
+  tab, a restore) is shown and claimed in the same session. A saved name refused on a LATER claim (a rename whose
+  answer never came, to a name someone else holds) gives way to the name the server last confirmed (rname / pcl);
+  only a player with no confirmed name sees "taken".
+- Ids are never taken from a save LINK: restore() drops its o / pcl / os / relay token. Platyfy ids are public (every
+  name record holds one) and `claimName({ mine })` trusts the list, so a crafted link could otherwise take any name.
+  The ids come only from this device and from the cloud record of the secret (restore step 2 or the next sync).
+- Tests: `node tools/save-unit.cjs` (node only) and `node tools/playtest-save.cjs` (fake relay, no real network).

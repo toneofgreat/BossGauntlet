@@ -745,6 +745,20 @@ for (const name in DEFS) {
   DEFS[name].forms.forEach(compileForm);
 }
 
+// LEVELS4.md A7: states the level builders define from their own soundN.js. def = a state in the exact DEFS format
+// above plus bpm (and phased: true = setPhase drives it like "boss" / "inferno"). The forms are compiled once; an
+// existing name is ignored (false). After it, music.play(name), setIntensity and setPhase work as for built-in states.
+const PHASED = { boss: true, inferno: true };
+export function defineMusicState(name, def) {
+  if (typeof name !== "string" || !/^[a-z0-9_]{1,32}$/i.test(name) || name in MUSIC_STATES || name in DEFS) return false;
+  if (!def || !Array.isArray(def.forms) || !def.forms.length || !(def.bpm > 20 && def.bpm < 400)) return false;
+  try { def.forms.forEach(compileForm); } catch (e) { console.error("music.define(" + name + "):", e); return false; }
+  DEFS[name] = def;
+  MUSIC_STATES[name] = { bpm: def.bpm };
+  if (def.phased) PHASED[name] = true;
+  return true;
+}
+
 const layerLevel = (n, k, I) => {
   if (k <= 0) return 1;
   const x = clamp((I - (k / n - 0.08)) / 0.14, 0, 1);
@@ -1764,6 +1778,7 @@ export function createMusic(audio) {
 
   const music = {
     STATES: MUSIC_STATES,
+    define: defineMusicState, // LEVELS4.md A7
     onBeat: null, // (beatIndex, barIndex, state): fired from update() once per beat
     get state() { if (bus) sync(ac.currentTime); return state; },
     get pending() { if (bus) sync(ac.currentTime); return pendName; },
@@ -1829,7 +1844,7 @@ export function createMusic(audio) {
       if (!bus) return;
       sync(ac.currentTime);
       for (const d of [cur, nxt]) {
-        if (!d || (d.name !== "boss" && d.name !== "inferno")) continue;
+        if (!d || !PHASED[d.name]) continue;
         if (d === nxt || !d.started) { d.phase = n; continue; }
         d.phasePending = n;
         // the fill: from the next 16th up to the bar line where the orchestration changes

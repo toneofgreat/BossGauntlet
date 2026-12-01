@@ -90,7 +90,9 @@ export function createPlaceholderLevel(ctx, o) {
     platypus.celebrate();
     audio.victory();
     const go = () => ctx.complete();
-    if (o.endCard) cinema.endCard(o.endCard, { hold: 2.5 }, go);
+    // o.endCard: text, or a function returning [text, sub] (it may read ctx.ending); o.endHold: seconds (2.5)
+    const ec = typeof o.endCard === "function" ? o.endCard() : o.endCard ? [o.endCard, ""] : null;
+    if (ec) cinema.endCard(ec[0], { hold: o.endHold || 2.5, sub: ec[1] || "" }, go);
     else ui.showComplete({ kicker: "LEVEL " + o.n, title: "COMPLETE", sub: "", button: "Continue" }, go);
   }
 
