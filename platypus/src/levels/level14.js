@@ -292,6 +292,8 @@ export function createLevel(ctx) {
     const g = gen;
     cinema.play([
       { shot: { pos: [S.x + 1.6, y + 2.6, S.z - 1.4], look: [B[0].x, y + 0.2, B[0].z], fov: F(44), to: { pos: [S.x + 1.1, y + 1.7, S.z - 1] }, dur: 5, ease: "inOut" }, hold: false },
+      { call: () => { cinema.eye.shut("day"); } }, // lids closed before the black lifts
+      { fade: "clear", dur: 0.5 },
       { eye: "open", duration: 2.2, tint: "day", blinks: 2 },
       { call: () => { platypus.sleep(false); platypus.wakeStretch(); A("yawn"); } },
       { caption: "Morning. Birds. Warm moss.", dur: 2.6, narr: true },
@@ -299,10 +301,11 @@ export function createLevel(ctx) {
       { caption: "Outside, the tribe is waking up. Burra already has the fire going.", dur: 3, narr: true },
       { call: () => { A("snore", "pip"); FX("zzz", v1.set(friend.x, friend.y + 0.4, friend.z)); } },
       { caption: "Pip is still fast asleep.", dur: 2.2, narr: true },
-    ], { skippable: seen(), onSkip: () => { platypus.sleep(false); cinema.eye.clear(); }, onDone: () => { if (g === gen) beginWake(); } });
+    ], { skippable: seen(), onSkip: () => { platypus.sleep(false); cinema.eye.clear(); cinema.fade("clear", 0.01); }, onDone: () => { if (g === gen) beginWake(); } });
   }
   function beginWake() {
     step = "wake";
+    cinema.fade("clear", 0.3);   // never leave the house scene behind the black
     platypus.sleep(false);
     bedLift(false, true);
     { const B = house.BEDS; go(B[0].x + 0.1, B[0].z + 0.75, 0); }
