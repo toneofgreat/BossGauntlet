@@ -70,7 +70,7 @@ function boot() {
   }
   // pixel ratio is stepped down at runtime if the GPU cannot hold the frame rate (see frame())
   let pr = Math.min(window.devicePixelRatio || 1, 1.5);
-  let slowT = 0;
+  let slowT = 0, blindT = 0;
   renderer.setPixelRatio(pr);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1002,6 +1002,18 @@ function boot() {
     } else slowT = 0;
 
     svc.update(dt, raw);
+    // safety net: the player is in control, no cutscene is playing, yet the screen has stayed black (a fade or a
+    // shut eye left over from an interrupted / skipped cutscene) -> lift it, so no level can ever be played blind
+    if (mode === "level" && player.enabled && !cinema.playing && !(ctx.checkpoint && ctx.checkpoint.respawning) &&
+        (cinema.faded > 0.9 || (cinema.eye.active && cinema.eye.openness < 0.1))) {
+      blindT += raw;
+      if (blindT > 2.5) {
+        blindT = 0;
+        if (cinema.eye.active && cinema.eye.openness < 0.1) cinema.eye.clear();
+        if (cinema.faded > 0.9) cinema.fade("clear", 0.6);
+        try { console.warn("[platypus] lifted a stuck black screen in level " + activeN); } catch (e) { /* ignore */ }
+      }
+    } else blindT = 0;
     updatePlayer(dt);
     music.update(raw);
     for (let i = 0; i < timers.length; i++) {
