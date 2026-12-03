@@ -261,12 +261,12 @@ export function createOnline(cfg) {
   }
 
   // the fallback's submission: plausibility on this device (the clock ran no longer than the wall did), then the board
-  async function fbSubmit(level, run, value, hard) {
+  async function fbSubmit(level, run, value, hard, boardN) {
     const coins = level === 4;
     const wall = Date.now() - run.t0 + 3000;
     if (coins ? value > COINS_MAX : (value < 1000 || value > RUN_MAX_MS || value > wall)) { delete runs[level]; return { ok: false, reason: "implausible" }; }
     if (!api.claimed) return { ok: false, reason: "noname" };
-    const r = await fb.submitScore(fbBoard(level), value, coins
+    const r = await fb.submitScore(fbBoard(boardN || level), value, coins
       ? { lowerIsBetter: false, name: localName, min: 0, max: COINS_MAX, extra: { h: hard ? 1 : 0 } }
       : { lowerIsBetter: true, name: localName, min: 1000, max: RUN_MAX_MS });
     if (r.ok) { delete runs[level]; return { ok: true, rank: r.rank | 0, best: r.best | 0 }; }
@@ -321,12 +321,13 @@ export function createOnline(cfg) {
       } catch (e) { return { ok: false, reason: "network" }; }
     },
     hasRun(level) { return !!runs[level]; },
-    async submitTime(level, ms) {
+    // boardN: the board to post to when it is not the level's own (18 = "Level 17.5", the secret way through 17)
+    async submitTime(level, ms, boardN) {
       if (!isOn()) return OFF;
       try {
         const run = runs[level];
         if (!run) return { ok: false, reason: "norun" };
-        if (live === "fb") return await fbSubmit(level, run, Math.round(ms));
+        if (live === "fb") return await fbSubmit(level, run, Math.round(ms), false, boardN && boardN !== level ? boardN : 0);
         const r = await rpc("time", { token: token(), run: run.id, ms: Math.round(ms) });
         if (r.ok) { delete runs[level]; return { ok: true, rank: r.rank | 0, best: r.best | 0 }; }
         if (r.reason === "network") { enqueue({ kind: "time", level, run: run.id, ms: Math.round(ms) }); delete runs[level]; return { ok: false, reason: "network", queued: true }; }

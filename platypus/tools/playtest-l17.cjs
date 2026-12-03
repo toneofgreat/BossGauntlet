@@ -172,7 +172,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     Object.defineProperty(o, "enabled", { get: () => true, configurable: true });
     Object.defineProperty(o, "claimed", { get: () => true, configurable: true });
     o.startRun = () => Promise.resolve({ ok: true }); o.hasRun = () => true;
-    o.submitTime = (level) => { window.__subs.push(level); return Promise.resolve({ ok: true, rank: 3 }); };
+    o.submitTime = (level, ms, board) => { window.__subs.push(board || level); return Promise.resolve({ ok: true, rank: 3 }); };
   });
 
   // ------------------------------------------------------------------------------------------------ the fight bot
@@ -314,7 +314,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const s = await st();
       const subs = await E(() => window.__subs.slice());
       check(s.progress.beaten[16] && s.progress.endings[17].indexOf("lost1") >= 0, "17 beaten, hasEnding lost1 " + JSON.stringify(s.progress.endings[17]));
-      check(subs.length === 0 && s.run.result && s.run.result.noBoard, "nothing submitted (subs " + JSON.stringify(subs) + ", result " + JSON.stringify(s.run.result) + ")");
+      check(subs.join() === "17" && s.run.result && !s.run.result.noBoard, "lost1 submitted to board 17 (subs " + JSON.stringify(subs) + ", result " + JSON.stringify(s.run.result) + ")");
       log("  run ms " + (s.run.result && s.run.result.ms) + " (assisted " + s.run.assisted + ")");
     }
     if (WIN) {
@@ -437,7 +437,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const subs = await E(() => window.__subs.slice());
       const r = s.run.result || {};
       check(s.progress.endings[17].indexOf("won1") >= 0, "hasEnding won1 " + JSON.stringify(s.progress.endings[17]));
-      check(subs.join() === "17" && !r.practice && !r.noBoard, "won1 submitted to board 17 (subs " + JSON.stringify(subs) + ", result " + JSON.stringify(r) + ")");
+      check(subs.join() === "18" && r.board === 18 && !r.practice && !r.noBoard, "won1 submitted to board 17.5 (subs " + JSON.stringify(subs) + ", result " + JSON.stringify(r) + ")");
       log("  UNASSISTED won1 run ms " + r.ms + " (seams " + report.seams.length + ")");
       report.won1ms = r.ms;
     }

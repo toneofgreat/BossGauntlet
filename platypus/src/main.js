@@ -1077,12 +1077,13 @@ function boot() {
     setWorld(null);
   }
   // ---- the run (LEVELS3.md A2): timer, personal best, leaderboard submission ----
+  const BOARD_17_5 = 18; // the "Level 17.5" speedrun board (ui.js shows board 18 as 17.5)
   let runBegan = false, resultOnCard = false, deferredSubmit = null, runResult = null;
   function submitRun(r) {
     const go = () => {
-      const p = r.l4 ? online.submitCoins(r.coins, r.hard) : online.submitTime(r.level, r.ms);
+      const p = r.l4 ? online.submitCoins(r.coins, r.hard) : online.submitTime(r.level, r.ms, r.board);
       return p.then((a) => {
-        if (a.ok) { ui.invalidateBoards(r.level); ui.patchRunResult({ rank: a.rank || 0 }); return; }
+        if (a.ok) { ui.invalidateBoards(r.board || r.level); ui.patchRunResult({ rank: a.rank || 0 }); return; }
         if (a.reason === "noname") { deferredSubmit = go; return; }
         ui.patchRunResult({ rank: 0 });
       });
@@ -1107,8 +1108,10 @@ function boot() {
       // LEVELS4.md A4: an ending kept off the boards (16 secret, 17 lost1): the time is shown, never a PB, never sent
       r = { level: n, ms, pb: false, practice, rank: 0, ending: pending.name, noBoard: true };
     } else {
-      const pb = !practice && progress.setBest(n, ms);
-      r = { level: n, ms, pb, practice, rank: live ? undefined : 0 };
+      // Level 17 beaten the secret way (the scarred self, then the clean one) is its own board: "17.5" (board 18)
+      const board = n === 17 && pending && pending.name === "won1" ? BOARD_17_5 : n;
+      const pb = !practice && progress.setBest(board, ms);
+      r = { level: n, board, ms, pb, practice, rank: live ? undefined : 0 };
       if (pending) r.ending = pending.name;
     }
     runResult = r;

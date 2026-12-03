@@ -682,11 +682,12 @@ export function createUI() {
 // deps: { progress, online, checkName, nameHint, randomName, formatMs, click() }
 // =====================================================================================================
 const TAB_COLOR = ["#9aa0ad", "#3c8cff", "#3c8cff", "#3c8cff", "#eef1f8", "#2fb466", "#2fb466", "#2fb466", "#e2463c", "#e2463c", "#e8b23a", "#ff6a1a", "#8b4dff",
-  "#ff8fb1", "#18c8d8", "#7f8f3a", "#c9c9d6"];
-const TAB_DARK = [false, false, false, false, true, false, false, false, false, false, true, false, false, false, false, false, true];
-const TAB_COUNT = TAB_COLOR.length; // one board per level circle (LEVELS4.md A2)
+  "#ff8fb1", "#18c8d8", "#7f8f3a", "#c9c9d6", "#ffd24a"];
+const TAB_DARK = [false, false, false, false, true, false, false, false, false, false, true, false, false, false, false, false, true, true];
+const TAB_COUNT = TAB_COLOR.length; // one board per level circle (LEVELS4.md A2) + board 18 = "Level 17.5"
+const tabName = (n) => (n === 18 ? "17.5" : String(n));
 // the circle badges of LEVELS4.md A2: level -> [ending, class, aria-label]
-const BADGES = { 16: ["secret", "hatOn", "Level 16, secret ending found"], 17: ["won1", "starOn", "Level 17, you beat yourself once"] };
+const BADGES = { 16: ["secret", "hatOn", "Level 16, secret ending found"], 17: ["won1", "starOn", "Level 17, Level 17.5 award earned"] };
 const PLATY_SVG = '<svg viewBox="0 0 104 64" aria-hidden="true"><ellipse cx="52" cy="58" rx="34" ry="4" fill="#ece9f5"/>' +
   '<path d="M20 40c0-12 12-20 30-20s30 6 30 16-10 16-30 16H34c-8 0-14-4-14-12z" fill="#8a6446"/>' +
   '<path d="M78 34c6-2 14-1 20 3 2 2 0 5-3 5-6 0-12-1-17-3z" fill="#3a3540"/><circle cx="72" cy="30" r="2.2" fill="#1d1b22"/>' +
@@ -835,7 +836,7 @@ export function extendMenu(ui, deps) {
   const tabsEl = boards.querySelector(".btabs"), body = boards.querySelector(".bbody"), mine = boards.querySelector(".bfoot .mine"), showT = boards.querySelector(".showT");
   const tabs = [];
   for (let n = 1; n <= TAB_COUNT; n++) {
-    const b = mk(tabsEl, "button", { cls: "btab" + (TAB_DARK[n - 1] ? " dk" : ""), type: "button", role: "tab", "aria-label": n === 4 ? "Level 4 coins" : "Level " + n }, n === 4 ? "&#129689;4" : String(n));
+    const b = mk(tabsEl, "button", { cls: "btab" + (TAB_DARK[n - 1] ? " dk" : ""), type: "button", role: "tab", "aria-label": n === 4 ? "Level 4 coins" : "Level " + tabName(n) }, n === 4 ? "&#129689;4" : n === 18 ? "&#127942;17.5" : String(n));
     b.style.setProperty("--tc", TAB_COLOR[n - 1]);
     b.dataset.n = n;
     b.addEventListener("click", () => { click(); showTab(n); });
@@ -892,7 +893,7 @@ export function extendMenu(ui, deps) {
     try { tabs[n - 1].scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) { /* ignore */ }
     mine.textContent = myBest(n);
     const title = '<div class="btitle">' + (n === 4 ? "Level 4: most coins in one show" : n === 16 ? "Level 16: fastest times (normal ending)"
-      : n === 17 ? "Level 17: fastest times (beat yourself once)" : "Level " + n + ": fastest times") + "</div>";
+      : n === 17 ? "Level 17: fastest times (THE END)" : n === 18 ? "Level 17.5: fastest times (beat yourself, the secret way)" : "Level " + n + ": fastest times") + "</div>";
     if (!online.enabled) {
       body.innerHTML = title + '<div class="bnote off">' + PLATY_SVG + "<b>Leaderboards coming soon</b>Your own best is saved below.</div>";
       return;
@@ -1000,6 +1001,7 @@ export function extendMenu(ui, deps) {
       return h + '<div class="tm sec">Secret ending found!</div>'; // (never on the boards, so no practice note)
     }
     if (r.level === 17) {
+      if (r.board === 18) h += '<div class="award">&#127942; LEVEL 17.5 AWARD</div>';
       h += '<div class="tm theend">THE END</div><div class="tmdim">' + formatMs(r.ms) + "</div>";
       if (r.practice) h += '<div class="prac">(practice - not saved)</div>';
       else if (!r.noBoard) {
@@ -1027,14 +1029,14 @@ export function extendMenu(ui, deps) {
     vicRun.innerHTML = h;
     runCardRes.innerHTML = h;
     const links = [vicRun.querySelector(".lnk"), runCardRes.querySelector(".lnk")];
-    for (const b of links) if (b) b.addEventListener("click", (e) => { e.stopPropagation(); click(); openBoards(result ? result.level : 1); });
+    for (const b of links) if (b) b.addEventListener("click", (e) => { e.stopPropagation(); click(); openBoards(result ? result.board || result.level : 1); });
   }
   // r: { level, ms, pb, practice, rank (undefined = waiting, 0 = none), l4, coins, hard, hardUnlocked } or null
   function setRunResult(r) { result = r; paintResult(); }
   function patchRunResult(p) { if (!result) return; for (const k in p) result[k] = p[k]; paintResult(); }
   function showRunCard(on, secs) {
     if (on && result) {
-      runCardTtl.textContent = "LEVEL " + result.level + (result.l4 && result.hard ? " HARD" : result.ending === "secret" ? " SECRET ENDING" : "");
+      runCardTtl.textContent = "LEVEL " + (result.board === 18 ? "17.5" : result.level) + (result.l4 && result.hard ? " HARD" : result.ending === "secret" ? " SECRET ENDING" : "");
       runCard.classList.add("on");
       cardT = secs || 10;
     } else { runCard.classList.remove("on"); cardT = 0; }

@@ -164,11 +164,11 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
       // board tabs 1-17
       await p.click("#trophyBtn"); await sleep(400);
       const tabs = await p.$$eval("#boards .btab", (t) => t.map((x) => x.textContent));
-      check(tabs.length === 17 && tabs[16] === "17", "board tabs 1..17 (" + tabs.join(" ") + ")");
+      check(tabs.length === 18 && tabs[16] === "17" && /17.5/.test(tabs[17]), "board tabs 1..17 + 17.5 (" + tabs.join(" ") + ")");
       await p.evaluate(() => document.querySelectorAll("#boards .btab")[15].click()); await sleep(200);
       for (let i = 0; i < 4; i++) { await p.keyboard.press("ArrowRight"); await sleep(80); }
       const cur = await p.$eval("#boards .btab.on", (e) => e.textContent);
-      check(cur === "17", "arrow keys stop at tab 17 (" + cur + ")");
+      check(/17.5/.test(cur), "arrow keys stop at the last tab, 17.5 (" + cur + ")");
       const vis = await p.evaluate(() => { const t = document.querySelector("#boards .btab.on").getBoundingClientRect(), r = document.querySelector("#boards .btabs").getBoundingClientRect(); return t.left >= r.left - 1 && t.right <= r.right + 1; });
       check(vis, "the selected tab is scrolled into view");
       await shot(p, "boards-17");
@@ -286,15 +286,15 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
         Object.defineProperty(o, "enabled", { get: () => true, configurable: true });
         Object.defineProperty(o, "claimed", { get: () => true, configurable: true });
         o.startRun = () => Promise.resolve({ ok: true }); o.hasRun = () => true;
-        o.submitTime = (level, ms) => { window.__subs.push(level); return Promise.resolve({ ok: true, rank: 3 }); };
+        o.submitTime = (level, ms, board) => { window.__subs.push(board || level); return Promise.resolve({ ok: true, rank: 3 }); };
       });
       check(await startAndPlay(p, 17), "17 plays");
-      await p.evaluate(() => { window.__platy.ctx.setEnding("lost1", { board: false }); window.__platy.level().win(); }); // not the debug win: a real run
+      await p.evaluate(() => { window.__platy.ctx.setEnding("lost1"); window.__platy.level().win(); }); // not the debug win: a real run
       txt = await watchEnding(p);
       s = await st(p);
       let subs = await p.evaluate(() => window.__subs.slice());
       check(txt.indexOf("THE END") >= 0 && !/COMPLETE/.test(txt), "17 end card is just THE END (" + txt.slice(0, 60) + ")");
-      check(s.progress.beaten[16] && s.progress.endings[17].join() === "lost1" && subs.length === 0 && s.run.result && s.run.result.noBoard && !s.run.result.pb, "lost1: 17 beaten, nothing submitted, no PB " + JSON.stringify({ subs, r: s.run.result }));
+      check(s.progress.beaten[16] && s.progress.endings[17].join() === "lost1" && subs.join() === "17" && s.run.result && !s.run.result.noBoard, "lost1: 17 beaten, submitted to board 17 " + JSON.stringify({ subs, r: s.run.result }));
       await sleep(1200);
       let card = await p.evaluate(() => ({ t: document.getElementById("runCard").textContent, star: document.getElementById("lvl17").classList.contains("starOn") }));
       check(/THE END/.test(card.t) && !card.star, "run card reads THE END over the time; no star yet (" + card.t.slice(0, 50) + ")");
@@ -308,7 +308,7 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
       s = await st(p);
       await sleep(1300);
       card = await p.evaluate(() => ({ star: document.getElementById("lvl17").classList.contains("starOn"), aria: document.getElementById("lvl17").getAttribute("aria-label") }));
-      check(subs.join() === "17" && s.progress.endings[17].join() === "lost1,won1" && card.star && card.aria === "Level 17, you beat yourself once", "won1: submitted to board 17, the silver star " + JSON.stringify({ subs, card }));
+      check(subs.join() === "17,18" && s.progress.endings[17].join() === "lost1,won1" && card.star && card.aria === "Level 17, Level 17.5 award earned", "won1: submitted to board 17.5, the star " + JSON.stringify({ subs, card }));
       await shot(p, "won1-menu");
       await p.evaluate(() => window.__platy.ui.showRunCard(false));
       // a skipped end (the level 7 lesson): hold Enter through 17's end card
