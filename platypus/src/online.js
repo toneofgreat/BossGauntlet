@@ -29,6 +29,10 @@ const PLATY_API = CFG.PLATY_API || "";
 const FALLBACK = typeof CFG.PLATY_FALLBACK === "string" ? CFG.PLATY_FALLBACK : "";
 const RUN_MAX_MS = 6 * 3600 * 1000, COINS_MAX = 1000000;
 const fbBoard = (level) => (level === 4 ? "platypus-coins" : "platypus-l" + (level | 0));
+// MINIGAMES.md A5: one board per minigame; M1-M5 run time (ms, lower better), M6-M8 coins, M9 smacked, M10 plants
+const MG_BOARD = (m) => "platypus-m" + (m | 0);
+const MG_LIM = [1, 2, 3, 4, 5].map(() => ({ low: true, min: 1000, max: 6 * 3600 * 1000 }))
+  .concat([6, 7, 8].map(() => ({ low: false, min: 0, max: 10000000 })), [{ low: false, min: 1, max: 5000 }, { low: false, min: 0, max: 999 }]);
 
 function lsGet(k) { try { const v = window.localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
 function lsSet(k, v) { try { window.localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } }
@@ -350,6 +354,77 @@ export function createOnline(cfg) {
     },
     topTimes(level) { return board(level | 0); },
     topCoins() { return board(4); },
+    // ---- MINIGAMES (MINIGAMES.md A5): boards "platypus-m1".."platypus-m10", ALWAYS through the fallback module ----
+    get mgBoardsOn() { return configured && ((live === "fb" && !!fb) || (live === "yes" && !!fallback && mgFbState !== "no")); },
+    async startMg(m) {
+      m |= 0;
+      delete runs["m" + m];
+      if (!(m >= 1 && m <= 10) || !api.mgBoardsOn) return OFF;
+      runs["m" + m] = { id: "mg" + Date.now(), t0: Date.now() };
+      return { ok: true, runId: runs["m" + m].id };
+    },
+    hasMgRun(m) { return !!runs["m" + (m | 0)]; },
+    async submitMg(m, value) {
+      m |= 0;
+      try {
+        const run = runs["m" + m];
+        if (!run) return { ok: false, reason: "norun" };
+        const f = await mgFb();
+        if (!f) return OFF;
+        const L = MG_LIM[m - 1];
+        value = Math.round(value);
+        if (!L || !(value >= L.min) || value > L.max || (L.low && value > Date.now() - run.t0 + 3000)) { delete runs["m" + m]; return { ok: false, reason: "implausible" }; }
+        if (!(await mgClaimed(f))) return { ok: false, reason: "noname" };
+        const r = await f.submitScore(MG_BOARD(m), value, { lowerIsBetter: L.low, name: localName, min: L.min, max: L.max });
+        if (r.ok) { delete runs["m" + m]; return { ok: true, rank: r.rank | 0, best: r.best | 0 }; }
+        if (r.reason === "taken") { refused({ ok: false, reason: "taken" }, localName); return { ok: false, reason: "noname" }; }
+        delete runs["m" + m];
+        return { ok: false, reason: r.reason || "network", queued: !!r.queued };
+      } catch (e) { return { ok: false, reason: "network" }; }
+    },
+    async topMg(m) {
+      m |= 0;
+      const L = MG_LIM[m - 1];
+      if (!L) return { ok: false, reason: "invalid", rows: [] };
+      const f = await mgFb();
+      if (!f) return { ok: false, offline: true, reason: "offline", rows: [] };
+      try {
+        const d = await f.getTop(MG_BOARD(m), 50, { lowerIsBetter: L.low });
+        if (!d.ok || !Array.isArray(d.rows)) return { ok: false, reason: d.reason || "network", rows: [] };
+        const out = { ok: true, rows: d.rows.map((r) => ({ rank: r.rank | 0, name: String(r.name || ""), value: Math.max(0, Math.round(+r.value || 0)) })) };
+        if (d.me && d.me.rank) out.me = { rank: d.me.rank | 0, value: Math.max(0, Math.round(+d.me.value || 0)) };
+        return out;
+      } catch (e) { return { ok: false, reason: "network", rows: [] }; }
+    },
   };
+  // the module the minigame boards use: the fallback itself when it is live; with a relay that HAS the platypus
+  // endpoints ("yes", not the case today) the fallback is imported and pinged once, for the minigame boards only
+  let mgFbState = "", mgFbP = null;
+  function mgFb() {
+    if (!configured) return Promise.resolve(null);
+    if (live === "fb" && fb) return Promise.resolve(fb);
+    if (live !== "yes" || !fallback || mgFbState === "no") return Promise.resolve(null);
+    if (mgFbState === "ok" && fb) return Promise.resolve(fb);
+    if (!mgFbP) {
+      mgFbP = (async () => {
+        try {
+          const mod = await import(new URL(fallback, import.meta.url).href);
+          const p = await mod.ping();
+          if (p && p.ok) { fb = mod; mgFbState = "ok"; return mod; }
+        } catch (e) { quiet("mg fallback", e); }
+        mgFbState = "no";
+        return null;
+      })().finally(() => { mgFbP = null; });
+    }
+    return mgFbP;
+  }
+  // the fallback's own name claim (already done by ready() when the fallback is the live board; the "yes" case claims here)
+  async function mgClaimed(f) {
+    if (live === "fb") return api.claimed;
+    if (!localName) return false;
+    if (f.isClaimed() && f.getName() === localName) return true;
+    const r = await f.claimName(localName, { mine: store ? store.formerIds() : [] });
+    return !!(r && r.ok);
+  }
   return api;
 }

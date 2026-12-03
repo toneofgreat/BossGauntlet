@@ -97,6 +97,7 @@ export function installSaveUI(ui, deps) {
     const lv = progress.unlocked > 1 ? "You can play up to Level " + progress.unlocked + "." : "";
     let msg = (r.name ? "Welcome back, " + r.name + "! " : "Your save is back! ") + lv;
     if (r.applied !== "cloud" && !r.name && r.reason === "network") msg += " (Your name comes back next time you are online.)";
+    if (r.applied === "offline") msg += " (Minigames come back when you are online.)";
     hintR(msg, "good");
     // start again with the restored identity everywhere (names, boards): the save is already written
     setTimeout(() => {
@@ -158,8 +159,9 @@ export function installSaveUI(ui, deps) {
   function choose(cont) { const cb = pickCb; closePick(); if (cb) { click(); cb(cont); } }
   pick.firstChild.addEventListener("click", (e) => { stop(e); choose(true); });
   pick.lastChild.addEventListener("click", (e) => { stop(e); choose(false); });
-  function chooseResume(n, cb) {
-    const b = ui.el.lvl[n - 1];
+  // anchorEl (optional, MINIGAMES.md A4): the circle to sit under (a minigame circle); default the level circle n
+  function chooseResume(n, cb, anchorEl) {
+    const b = anchorEl || ui.el.lvl[n - 1];
     const r = b ? b.getBoundingClientRect() : { left: window.innerWidth / 2, width: 0, bottom: window.innerHeight / 2, top: window.innerHeight / 2 };
     pickCb = cb;
     pick.classList.add("on");
@@ -177,6 +179,7 @@ export function installSaveUI(ui, deps) {
       else if (e.key === "Escape") { e.preventDefault(); closePick(); }
     } else if (e.key === "Escape" && dlg.classList.contains("on")) { e.preventDefault(); closeSave(); }
   }, true);
+  if (ui.onMenuScroll) ui.onMenuScroll(() => { if (pick.classList.contains("on")) closePick(); }); // never drifts away from its circle
   window.addEventListener("pointerdown", (e) => { if (pick.classList.contains("on") && !pick.contains(e.target) && !(e.target.closest && e.target.closest(".lvl"))) closePick(); }, true);
   // a level circle with a game in the middle wears a small "continue" badge
   function paintBadges() {

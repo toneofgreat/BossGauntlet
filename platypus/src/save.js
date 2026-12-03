@@ -12,6 +12,10 @@
 //   cur   the level the player was in the middle of and the skipTo step to resume at (cleared when it is beaten)
 //   tok/rid/rname  the relay identity (platypus.online.v1); o/pcl  the platyfy-online.js identity (platyfy.online.v1)
 //   os    older platyfy ids of this same player (so a name they own is recognised as theirs, never "taken")
+//   mg    the MINIGAMES (MINIGAMES.md A3): { bt:"0110000000", best:[10], an, pl, arm:{ e, s, own, up:"000000", run, runT } }
+//         bt OR per char, best by direction (MG_LOW), an/pl OR, arm.e / arm.s max (coins = e - s: two monotonic
+//         counters, so spent coins never come back in a merge), own OR, up per-digit max, run: the newer runT wins.
+//         The SAVE CODE does not carry it (a code typed offline restores the levels; the cloud backup or a link the rest).
 //
 // REDUNDANT, WRITE-THROUGH COPIES (every update writes all of them; every load reads all of them):
 //   1. localStorage "platypus.save.v2"  and  "platypus.save.v2.bak"   envelope { v, sum: fnv1a32(JSON(d)), d }
@@ -87,7 +91,53 @@ const okName = (n) => { const c = checkName(n); return c.ok ? c.name : ""; };
 
 export function blank() {
   return { v: SAVE_V, ep: 0, rev: 0, t: 0, sec: "", sp: 0, secT: 0, name: "", nameT: 0, tok: "", rid: "", rname: "", o: "", pcl: "", os: [],
-    p: { un: 1, bt: "", best: [], l4w: 0, l4hw: 0, l4c: 0, l4hc: 0 }, fl: {}, cur: null, curT: 0 };
+    p: { un: 1, bt: "", best: [], l4w: 0, l4hw: 0, l4c: 0, l4hc: 0 }, fl: {}, cur: null, curT: 0, mg: blankMg() };
+}
+// ---------------------------------------------------------------- minigames + the persistent armory (MINIGAMES.md A3)
+export const MG_COUNT = 10;
+export const MG_LOW = [1, 1, 1, 1, 1, 0, 0, 0, 0, 0]; // 1 = lower is better (M1-M5 times)
+export function blankMg() { return { bt: "", best: [], an: 0, pl: 0, arm: { e: 0, s: 0, own: 1, up: "", run: null, runT: 0 } }; }
+const intIn = (v, lo, hi) => (isNum(v) ? Math.max(lo, Math.min(hi, Math.floor(v))) : lo);
+export function normalizeMg(o) {
+  const g = blankMg();
+  if (!o || typeof o !== "object") return g;
+  g.bt = typeof o.bt === "string" && /^[01]{0,10}$/.test(o.bt) ? o.bt.replace(/0+$/, "") : "";
+  g.best = Array.isArray(o.best) ? o.best.slice(0, MG_COUNT).map(pos) : [];
+  g.an = intIn(o.an, 0, 1023); g.pl = intIn(o.pl, 0, 1023);
+  const a = o.arm && typeof o.arm === "object" ? o.arm : {};
+  g.arm.e = Math.min(1e9, pos(a.e)); g.arm.s = Math.min(1e9, pos(a.s)); // s > e may happen briefly; coins clamp at 0
+  g.arm.own = (intIn(a.own, 0, 0x3fffffff) | 1) >>> 0; // bit 0 = the free Pea Shooter, always owned
+  g.arm.up = typeof a.up === "string" && /^[0-9]{0,12}$/.test(a.up) ? a.up.replace(/0+$/, "") : "";
+  const r = a.run;
+  g.arm.run = r && typeof r === "object" && isNum(r.m) && r.m >= 6 && r.m <= 8 && isNum(r.w) && r.w >= 0 && r.w <= 30
+    ? { m: Math.floor(r.m), w: Math.floor(r.w) } : null;
+  g.arm.runT = pos(a.runT);
+  return g;
+}
+// never lowers anything; merge(a, merge(a, b)) == merge(a, b); commutative except for an exact runT tie (a's run kept)
+export function mergeMg(a, b) {
+  a = a || blankMg(); b = b || blankMg();
+  const g = blankMg();
+  const n = Math.max(a.bt.length, b.bt.length);
+  let bt = "";
+  for (let i = 0; i < n; i++) bt += a.bt.charAt(i) === "1" || b.bt.charAt(i) === "1" ? "1" : "0";
+  g.bt = bt.replace(/0+$/, "");
+  const m = Math.max(a.best.length, b.best.length);
+  for (let i = 0; i < m; i++) {
+    const x = a.best[i] || 0, y = b.best[i] || 0;
+    g.best[i] = x && y ? (MG_LOW[i] ? Math.min(x, y) : Math.max(x, y)) : x || y;
+  }
+  g.an = (a.an | b.an) & 1023; g.pl = (a.pl | b.pl) & 1023;
+  const A = a.arm, B = b.arm;
+  g.arm.e = Math.max(A.e, B.e); g.arm.s = Math.max(A.s, B.s);
+  g.arm.own = ((A.own | B.own) | 1) >>> 0;
+  const u = Math.max(A.up.length, B.up.length);
+  let up = "";
+  for (let i = 0; i < u; i++) up += String(Math.max(+(A.up.charAt(i) || 0), +(B.up.charAt(i) || 0)));
+  g.arm.up = up.replace(/0+$/, "");
+  const w = B.runT > A.runT ? B : A;
+  g.arm.run = w.run ? { m: w.run.m, w: w.run.w } : null; g.arm.runT = w.runT;
+  return g;
 }
 // anything parsed from anywhere -> a clean doc (or null when it is not a save at all)
 export function normalize(o) {
@@ -111,14 +161,15 @@ export function normalize(o) {
   if (o.fl && typeof o.fl === "object") for (const k of Object.keys(o.fl).slice(0, 64)) if (/^[0-9]{1,2}\.[a-z0-9_]{1,24}$/i.test(k) && pos(o.fl[k])) d.fl[k] = pos(o.fl[k]);
   if (o.cur && typeof o.cur === "object" && pos(o.cur.lv) && typeof o.cur.at === "string" && /^[a-z0-9_]{1,24}$/i.test(o.cur.at)) d.cur = { lv: pos(o.cur.lv), at: o.cur.at, t: pos(o.cur.t) };
   d.curT = pos(o.curT);
+  d.mg = normalizeMg(o.mg);
   return d;
 }
 export const beatenAt = (d, i) => d.p.bt.charAt(i) === "1";
 export function setBeaten(d, i) { let s = d.p.bt; while (s.length <= i) s += "0"; d.p.bt = s.slice(0, i) + "1" + s.slice(i + 1); }
 export function highestBeaten(d) { const i = d.p.bt.lastIndexOf("1"); return i + 1; }
-function hasContent(d) { return !!(d.name || d.p.bt.indexOf("1") >= 0 || d.p.un > 1 || d.p.l4w || d.cur); }
+function hasContent(d) { return !!(d.name || d.p.bt.indexOf("1") >= 0 || d.p.un > 1 || d.p.l4w || d.cur || (d.mg && (d.mg.bt.indexOf("1") >= 0 || d.mg.arm.e > 0))); }
 // what the cloud cares about (no stamps) - for "did anything change"
-function content(d) { return JSON.stringify([d.ep, d.sec, d.sp, d.name, d.tok, d.o, d.os, d.pcl, d.rname, d.p, d.fl, d.cur && d.cur.lv, d.cur && d.cur.at]); }
+function content(d) { return JSON.stringify([d.ep, d.sec, d.sp, d.name, d.tok, d.o, d.os, d.pcl, d.rname, d.p, d.fl, d.cur && d.cur.lv, d.cur && d.cur.at, d.mg]); }
 
 // MERGE: a = this device (its own secret and identity win), b = another copy. Never lowers any progress field;
 // merge(a, merge(a, b)) == merge(a, b).
@@ -146,6 +197,7 @@ export function merge(a, b) {
   for (const src of [a.fl, b.fl]) for (const k in src) d.fl[k] = Math.max(d.fl[k] || 0, src[k]);
   // the current level: the newer stamp wins (a clear is a stamp too)
   if (b.curT > a.curT) { d.cur = b.cur ? { ...b.cur } : null; d.curT = b.curT; } else { d.cur = a.cur ? { ...a.cur } : null; d.curT = a.curT; }
+  d.mg = mergeMg(a.mg, b.mg);
   mergeIdent(d, a, b);
   return d;
 }
@@ -394,7 +446,7 @@ export function createSaveStore(opts) {
     const cdoc = shareable(doc); // never the relay token in a cookie
     let c = cookieSet(CK_DOC, b64e(JSON.stringify(envelope(cdoc))));
     if (!c) { // too big for a cookie: drop the bests and flags from the cookie copy only
-      const slim = cdoc; slim.p.best = []; slim.fl = {};
+      const slim = cdoc; slim.p.best = []; slim.fl = {}; if (slim.mg) slim.mg.best = []; // the armory (mg.arm) stays
       c = cookieSet(CK_DOC, b64e(JSON.stringify(envelope(slim))));
     }
     if (!doc.sp) cookieSet(CK_CODE, codeOf(doc)); // a provisional code never poses as the real one

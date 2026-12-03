@@ -114,7 +114,7 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
     await inMenu(page);
     return text;
   };
-  const circles = (page) => page.evaluate(() => Array.from(document.querySelectorAll(".lvl")).map((b) => {
+  const circles = (page) => page.evaluate(() => Array.from(document.querySelectorAll("#levels .lvl")).map((b) => {
     const r = b.getBoundingClientRect();
     return { n: +b.dataset.n, l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, locked: b.classList.contains("locked"), cls: b.className, aria: b.getAttribute("aria-label") };
   }));
@@ -139,7 +139,7 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
         await p.setViewport({ width: w, height: h });
         await sleep(450);
         const r = await p.evaluate(() => {
-          const rs = Array.from(document.querySelectorAll(".lvl")).map((x) => x.getBoundingClientRect());
+          const rs = Array.from(document.querySelectorAll("#levels .lvl")).map((x) => x.getBoundingClientRect());
           const rows = []; for (const x of rs) { const y = Math.round(x.top); let q = rows.find((v) => Math.abs(v.y - y) < 8); if (!q) rows.push(q = { y, n: 0 }); q.n++; }
           const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
           const bad = [];
@@ -163,12 +163,12 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
       await sleep(300);
       // board tabs 1-17
       await p.click("#trophyBtn"); await sleep(400);
-      const tabs = await p.$$eval("#boards .btab", (t) => t.map((x) => x.textContent));
+      const tabs = await p.$$eval("#boards .btabs:not(.mgtabs) .btab", (t) => t.map((x) => x.textContent)); // (the level row; MINIGAMES.md adds an M1-M10 row below)
       check(tabs.length === 18 && tabs[16] === "17" && /17.5/.test(tabs[17]), "board tabs 1..17 + 17.5 (" + tabs.join(" ") + ")");
-      await p.evaluate(() => document.querySelectorAll("#boards .btab")[15].click()); await sleep(200);
-      for (let i = 0; i < 4; i++) { await p.keyboard.press("ArrowRight"); await sleep(80); }
+      await p.evaluate(() => document.querySelectorAll("#boards .btabs:not(.mgtabs) .btab")[15].click()); await sleep(200);
+      for (let i = 0; i < 2; i++) { await p.keyboard.press("ArrowRight"); await sleep(80); } // (one more walks on into the minigame row)
       const cur = await p.$eval("#boards .btab.on", (e) => e.textContent);
-      check(/17.5/.test(cur), "arrow keys stop at the last tab, 17.5 (" + cur + ")");
+      check(/17.5/.test(cur), "arrow keys reach the last level tab, 17.5 (" + cur + ")");
       const vis = await p.evaluate(() => { const t = document.querySelector("#boards .btab.on").getBoundingClientRect(), r = document.querySelector("#boards .btabs").getBoundingClientRect(); return t.left >= r.left - 1 && t.right <= r.right + 1; });
       check(vis, "the selected tab is scrolled into view");
       await shot(p, "boards-17");
