@@ -197,7 +197,7 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
       check(s2.un === 16 && s2.b15 && !s2.b16 && s2.sec && s2.e.join() === "secret", "save-fix v2: 16 open, 15 beaten, the secret ending flag read back " + JSON.stringify(s2));
       await sleep(1300);
       const hat = await d2.page.evaluate(() => { const b = document.getElementById("lvl16"); return { on: b.classList.contains("hatOn"), op: getComputedStyle(b.querySelector(".hat")).opacity, aria: b.getAttribute("aria-label") }; });
-      check(hat.on && +hat.op > 0.9 && hat.aria === "Level 16, secret ending found", "the hat badge shows on circle 16 " + JSON.stringify(hat));
+      check(hat.on && +hat.op > 0.9 && hat.aria === "Level 16, secret ending found, Level 17.5 award earned", "the hat badge shows on circle 16 " + JSON.stringify(hat));
       await d2.ctx.close();
     }
 
@@ -256,9 +256,9 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
       await sleep(300);
       // 16 secret
       check(await startAndPlay(p, 16), "16 plays");
-      const okSet = await p.evaluate(() => window.__platy.setEnding("secret", { beat: false, unlock: false, board: false }));
+      const okSet = await p.evaluate(() => window.__platy.setEnding("secret", { beat: false, unlock: false }));
       const pend = (await st(p)).ending;
-      check(okSet && pend && pend.name === "secret" && !pend.beat && !pend.unlock && !pend.board, "state().ending = the pending secret " + JSON.stringify(pend));
+      check(okSet && pend && pend.name === "secret" && !pend.beat && !pend.unlock && pend.board, "state().ending = the pending secret " + JSON.stringify(pend));
       await p.evaluate(() => window.__platy.win());
       let txt = await watchEnding(p);
       check(txt.indexOf("THE WIZARD WAS THE BABY ALL ALONG.") >= 0 && txt.indexOf("SECRET ENDING") >= 0, "secret end card: " + txt.slice(0, 100));
@@ -268,7 +268,7 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
       const pre = await p.evaluate(() => document.getElementById("lvl16").classList.contains("hatOn"));
       await sleep(1400);
       const hat = await p.evaluate(() => ({ on: document.getElementById("lvl16").classList.contains("hatOn"), aria: document.getElementById("lvl16").getAttribute("aria-label"), card: document.getElementById("runCard").textContent, l17: document.getElementById("lvl17").classList.contains("locked") }));
-      check(!pre && hat.on && hat.aria === "Level 16, secret ending found", "the hat badge pops in after the menu shows " + JSON.stringify({ pre, on: hat.on }));
+      check(!pre && hat.on && hat.aria === "Level 16, secret ending found, Level 17.5 award earned", "the hat badge pops in after the menu shows " + JSON.stringify({ pre, on: hat.on }));
       check(/Secret ending found!/.test(hat.card) && hat.l17, "run card reads 'Secret ending found!', circle 17 stays locked (" + hat.card.slice(0, 60) + ")");
       await shot(p, "secret-menu");
       // 16 normal (the real level: the normal ending through ctx.setEnding + the level's own win())
@@ -294,7 +294,7 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
       s = await st(p);
       let subs = await p.evaluate(() => window.__subs.slice());
       check(txt.indexOf("THE END") >= 0 && !/COMPLETE/.test(txt), "17 end card is just THE END (" + txt.slice(0, 60) + ")");
-      check(s.progress.beaten[16] && s.progress.endings[17].join() === "lost1" && subs.join() === "17" && s.run.result && !s.run.result.noBoard, "lost1: 17 beaten, submitted to board 17 " + JSON.stringify({ subs, r: s.run.result }));
+      check(s.progress.beaten[16] && s.progress.endings[17].join() === "lost1" && subs.join() === "" && s.run.result && s.run.result.noBoard, "lost1: 17 beaten, kept off the boards " + JSON.stringify({ subs, r: s.run.result }));
       await sleep(1200);
       let card = await p.evaluate(() => ({ t: document.getElementById("runCard").textContent, star: document.getElementById("lvl17").classList.contains("starOn") }));
       check(/THE END/.test(card.t) && !card.star, "run card reads THE END over the time; no star yet (" + card.t.slice(0, 50) + ")");
@@ -308,7 +308,7 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
       s = await st(p);
       await sleep(1300);
       card = await p.evaluate(() => ({ star: document.getElementById("lvl17").classList.contains("starOn"), aria: document.getElementById("lvl17").getAttribute("aria-label") }));
-      check(subs.join() === "17,18" && s.progress.endings[17].join() === "lost1,won1" && card.star && card.aria === "Level 17, Level 17.5 award earned", "won1: submitted to board 17.5, the star " + JSON.stringify({ subs, card }));
+      check(subs.join() === "18" && s.progress.endings[17].join() === "lost1,won1" && card.star && card.aria === "Level 17, beat yourself the secret way", "won1: submitted to the Level 17 board (18), the star " + JSON.stringify({ subs, card }));
       await shot(p, "won1-menu");
       await p.evaluate(() => window.__platy.ui.showRunCard(false));
       // a skipped end (the level 7 lesson): hold Enter through 17's end card

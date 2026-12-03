@@ -819,7 +819,7 @@ export function createLevel(ctx) {
   // =====================================================================================================
   function decideEnding() {
     if (!path) path = "lost1";
-    if (!ctx.ending) ctx.setEnding(path); // lost1 -> board 17, won1 -> board "17.5" (main.js finishRun)
+    if (!ctx.ending) ctx.setEnding(path, path === "lost1" ? { board: false } : undefined); // won1 -> the "Level 17" board (18), lost1 -> no board
   }
   function placeAsleep() {
     const N = zoo.P.nest, s = Math.sin(N.yaw), c = Math.cos(N.yaw);
