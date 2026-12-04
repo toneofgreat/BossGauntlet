@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Arena Harness</title>
+<!--
+  tools/arena-harness.html - GAMEPLAY's own test page for the arena modules (ARENA.md Part C Phase 1: "test them with
+  node unit tests and their own small harness pages under tools/, never by editing engine files"). Owner: GAMEPLAY.
+  Served from the repo root like the game (tools/playtest-arena.cjs --harness does that and drives it):
+    ?mode=unit            pure rules (arena-moves, checkHit, jumpscareOk, the wig flight) + TWO simulated clients wired
+                          through an in-page event bus (victim-confirmed hits, scream dodge, KO + respawn, the wig throw /
+                          hit / catch / steal timer, potion / pulse / magnet / laser / rewind / blaster, abuse limits).
+                          Results: window.__harness = { done, pass, fail, results: [{ name, ok, info }] } and on the page.
+    ?mode=view&peers=5    the real world (THE PILLOW PIT) with the real fx, the player's platypus and N FAKE remote peers
+                          (local test only: they carry a "TEST" tag) walking through arena-remote.js; window.__view =
+                          { shot(name), stats(), setPeers(n), wigThrow() }. Camera presets: spawn, centre, throne, training,
+                          fence, peers, top.
+  Nothing here talks to the relay.
+-->
+<style>
+  :root { --bg: #fbf3ea; --fg: #2a2320; --ok: #1f8a4c; --bad: #c0392b; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  #out { padding: 16px; white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); font-weight: bold; }
+  canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; }
+  #tags { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .tag { position: absolute; transform: translate(-50%, -100%); padding: 2px 8px; border-radius: 10px; background: rgba(20,16,30,0.55);
+         color: #fff; font: bold 13px system-ui, sans-serif; white-space: nowrap; }
+  .tag i { font-style: normal; font-size: 10px; background: #ffcf33; color: #222; border-radius: 6px; padding: 0 4px; margin-left: 4px; }
+  #hud { position: fixed; left: 8px; top: 8px; background: rgba(255,255,255,0.75); padding: 4px 8px; border-radius: 6px; font: 12px ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<div id="out"></div>
+<script type="module">
+import * as THREE from "../vendor/three.module.js";
+import * as MV from "../src/arena-moves.js";
+import { createArenaCombat, checkHit, createHitMemo, createHitGate, jumpscareOk, segDist, LAG } from "../src/arena-combat.js";
+import { createArenaWig, flightStep, flightOut, WIG } from "../src/arena-wig.js";
+import { ARENA_LAYOUT } from "../src/arena-world.js";
+
+const Q = new URLSearchParams(location.search);
+const MODE = Q.get("mode") || "unit";
+const out = document.getElementById("out");
+const H = window.__harness = { done: false, pass: 0, fail: 0, results: [], mode: MODE };
+function check(ok, name, info) {
+  H.results.push({ name, ok: !!ok, info: info === undefined ? "" : String(info) });
+  if (ok) H.pass++; else H.fail++;
+  const d = document.createElement("div"); d.className = ok ? "ok" : "bad";
+  d.textContent = (ok ? "ok   " : "FAIL ") + name + (info !== undefined ? "  (" + info + ")" : "");
+  out.appendChild(d);
+}
+const near = (a, b, e) => Math.abs(a - b) <= (e === undefined ? 1e-6 : e);
+const ALL1 = "11111111111111111";
+const bt = (n) => "1".repeat(n) + "0".repeat(17 - n);
+
+// =====================================================================================================================
+// UNIT: pure rules
+// =====================================================================================================================
+function unitPure() {
+  // ---- arena-moves
+  check(MV.unlocked("sting", "1", {}) && MV.unlocked("pulse", "1", {}), "sting + pulse unlocked by Level 1");
+  check(!MV.unlocked("slap", bt(4), {}) && MV.unlocked("slap", bt(5), {}), "slap needs Level 5");
+  check(!MV.unlocked("scream", bt(7), {}) && MV.unlocked("scream", bt(8), {}), "scream needs Level 8");
+  check(MV.unlocked("blaster", bt(10), {}) && !MV.unlocked("blaster", bt(9), {}), "blaster needs Level 10");
+  check(!MV.unlocked("wig", ALL1, {}) && MV.unlocked("wig", "", { held: "wig" }) && MV.unlocked("wig", "", {}, true), "wig: worn or caught, not by level");
+  check(!MV.unlocked("ring", ALL1, {}) && MV.unlocked("ring", "", { hat: "alarm" }), "Alarm! needs the alarm hat");
+  check(MV.lockHint("laser") === "Beat Level 13" && MV.lockHint("ring") === "Wear the Alarm Hat", "lock hints", MV.lockHint("laser"));
+  check(JSON.stringify(MV.defaultMoves(ALL1, {})) === '["flip","sense","roll","heal"]', "default moves = first four unlocked", MV.defaultMoves(ALL1, {}));
+  check(JSON.stringify(MV.defaultMoves(ALL1, { hat: "alarm" })) === '["flip","sense","roll","ring"]', "default moves with the alarm hat");
+  check(MV.defaultMoves(bt(1), {}).length === 0 && MV.defaultMoves(bt(2), {}).join() === "flip", "a Level-1-only player has no slot moves; L2 -> flip");
+  check(JSON.stringify(MV.cleanMoves(["rewind", "rewind", "nope", "laser", "ring", 5, "flip", "sense"], ALL1, {})) === '["rewind","laser","flip","sense"]', "cleanMoves drops dupes / junk / locked, keeps order");
+  check(JSON.stringify(MV.cleanMoves(["rewind"], bt(5), {})) === JSON.stringify(MV.defaultMoves(bt(5), {})), "cleanMoves: nothing valid -> defaults");
+  check(JSON.stringify(MV.wireMoves(["flip", "x", "flip", "sting", "laser"])) === '["flip","laser"]', "wireMoves: known slot moves only");
+  check(MV.maxHalf(bt(8)) === 10 && MV.maxHalf(bt(9)) === 12, "Leaf Armor: 6 hearts from Level 9");
+  check(MV.cleanBt("0101") === "0101" && MV.cleanBt("012") === "" && MV.cleanBt("1".repeat(18)) === "", "cleanBt");
+  const ids = MV.ATTACKS.map((a) => a.id).concat(MV.MOVES.map((m) => m.id));
+  check(new Set(ids).size === ids.length && ids.length === 18, "18 unique attack / move ids");
+  const s = MV.packAnim("w", "S", 37, MV.FLAG.PAD | MV.FLAG.WATER, 31);
+  const u = MV.unpackAnim(s, {});
+  check(s.length === 7 && u.loco === "w" && u.shot === "S" && u.seq === 1 && u.flags === 20 && near(u.speed, 3.1), "anim pack / unpack round trip", s);
+  const j = MV.unpackAnim("Q#zz~", {});
+  check(j.loco === "i" && j.shot === "-" && j.speed === 0, "anim: unknown characters -> idle", JSON.stringify(j));
+  check(MV.packAnim("w", "S", 0, 0, 99999).length === 7, "anim: speed clamped, length 7");
+
+  // ---- checkHit
+  const att = { live: true, bt: ALL1, look: {}, holdsWig: false, ko: false };
+  const me = (o) => Object.assign({ pid: "bbbbbbbbbbbb", x: 1, z: 0, air: 0, invuln: false, safe: false, ko: false, inPool: false, safeAt: () => false }, o);
+  const ev = (a, o) => Object.assign({ k: "hit", a, to: ["bbbbbbbbbbbb"], p: [0, 0], d: [1, 0] }, o);
+  let memo = createHitMemo(), gate = createHitGate();
+  check(checkHit(ev("sting"), att, me(), 1000, memo, gate) === "ok", "checkHit: a sting from 1 m is ok");
+  check(checkHit(ev("sting"), att, me(), 1200, memo, gate) === "fast", "checkHit: a second sting 0.2 s later is too fast (0.8 x cooldown)");
+  check(checkHit(ev("sting"), att, me(), 1000 + 400, memo, gate) === "ok", "checkHit: 0.4 s later (>= 0.36 s) is ok");
+  check(checkHit(ev("sting", { to: ["cccccccccccc"] }), att, me(), 5000, memo, gate) === "notme", "checkHit: not named -> ignored");
+  check(checkHit(ev("slap"), Object.assign({}, att, { bt: bt(4) }), me(), 5000, createHitMemo(), gate) === "locked", "checkHit: slap from a player without Level 5 -> locked");
+  check(checkHit(ev("sting", { p: [-1.8 - LAG - 0.5, 0] }), att, me(), 5000, createHitMemo(), gate) === "far", "checkHit: too far (range + 3.6 m lag) -> far");
+  check(checkHit(ev("sting", { p: [-1.8 - LAG + 1.2, 0] }), att, me(), 5000, createHitMemo(), gate) === "ok", "checkHit: within range + lag -> ok");
+  check(checkHit(ev("pulse"), att, me({ inPool: false }), 5000, createHitMemo(), gate) === "dry", "checkHit: pulse on a victim outside the pool -> dry");
+  check(checkHit(ev("pulse"), att, me({ inPool: true }), 9000, createHitMemo(), createHitGate()) === "ok", "checkHit: pulse on a victim in the pool -> ok");
+  check(checkHit(ev("sting"), att, me({ safe: true }), 9000, createHitMemo(), createHitGate()) === "safe", "checkHit: victim on a safe pad");
+  check(checkHit(ev("sting"), att, me({ safeAt: () => true }), 9000, createHitMemo(), createHitGate()) === "safe", "checkHit: attacker standing on a safe pad");
+  check(checkHit(ev("sting"), att, me({ invuln: true }), 9000, createHitMemo(), createHitGate()) === "invuln", "checkHit: invulnerable victim");
+  check(checkHit(ev("sting"), att, me({ ko: true }), 9000, createHitMemo(), createHitGate()) === "ko", "checkHit: KO'd victim");
+  check(checkHit(ev("sting"), Object.assign({}, att, { live: false }), me(), 9000, createHitMemo(), createHitGate()) === "dead", "checkHit: attacker not live");
+  check(checkHit(ev("wig"), Object.assign({}, att, { look: {} }), me(), 9000, createHitMemo(), createHitGate()) === "locked", "checkHit: wig hit from someone without a wig -> locked");
+  check(checkHit(ev("wig"), Object.assign({}, att, { holdsWig: true }), me(), 9000, createHitMemo(), createHitGate()) === "ok", "checkHit: wig hit from a catcher holding one -> ok");
+  check(checkHit({ k: "hit", a: "boom", to: ["bbbbbbbbbbbb"], p: [0, 0] }, att, me(), 9000, createHitMemo(), createHitGate()) === "bad", "checkHit: unknown move -> bad");
+  check(checkHit(ev("sting", { p: ["x", 0] }), att, me(), 9000, createHitMemo(), createHitGate()) === "bad", "checkHit: junk position -> bad");
+  // laser: a segment
+  check(checkHit(ev("laser", { p: [0, 0], d: [0, 1] }), att, me({ x: 0.2, z: 6 }), 9000, createHitMemo(), createHitGate()) === "ok", "checkHit: laser on the beam line");
+  check(checkHit(ev("laser", { p: [0, 0], d: [0, 1] }), att, me({ x: 5, z: 6 }), 9000, createHitMemo(), createHitGate()) === "far", "checkHit: laser 5 m off the line -> far");
+  // blaster shot
+  const shot = { k: "shot", a: "blaster", o: [0, 0.3, 0], d: [0, 1], to: "bbbbbbbbbbbb" };
+  check(checkHit(shot, att, me({ x: 0.3, z: 10 }), 9000, createHitMemo(), createHitGate()) === "ok", "checkHit: a foam shot along the ray");
+  check(checkHit(Object.assign({}, shot, { to: "cccccccccccc" }), att, me({ x: 0.3, z: 10 }), 9000, createHitMemo(), createHitGate()) === "notme", "checkHit: a shot named for someone else");
+  // abuse: 10 failures in 30 s -> ignored for 60 s
+  memo = createHitMemo(); gate = createHitGate();
+  for (let i = 0; i < 10; i++) checkHit(ev("sting", { p: [-30, 0] }), att, me(), 20000 + i * 100, memo, gate);
+  check(checkHit(ev("sting"), att, me(), 22000, memo, gate) === "ignored", "abuse: 10 bad claims in 30 s -> ignored");
+  check(checkHit(ev("sting"), att, me(), 20000 + 900 + 60001, memo, gate) === "ok", "abuse: ... for 60 s only");
+  // flood: at most 6 accepted hits per second from everyone together
+  gate = createHitGate(); let r7 = "";
+  for (let i = 0; i < 7; i++) r7 = checkHit(ev("sting"), att, me(), 50000 + i * 50, createHitMemo(), gate);
+  check(r7 === "flood", "flood: the 7th accepted hit within 1 s is dropped", r7);
+  // jumpscareOk
+  const js = { fromIsBoss: true, toMe: true, settingOn: true, blockedBoss: false, lastScareMs: 0, inRoomMs: 70000, visible: true, panelOpen: false, ko: false, now: 100000 };
+  check(jumpscareOk(js), "jumpscare: all rules pass");
+  check(!jumpscareOk(Object.assign({}, js, { settingOn: false })), "jumpscare: setting off");
+  check(!jumpscareOk(Object.assign({}, js, { blockedBoss: true })), "jumpscare: the boss is blocked");
+  check(!jumpscareOk(Object.assign({}, js, { inRoomMs: 30000 })), "jumpscare: first 60 s in the room");
+  check(!jumpscareOk(Object.assign({}, js, { lastScareMs: 70000 })), "jumpscare: scared less than 60 s ago");
+  check(!jumpscareOk(Object.assign({}, js, { fromIsBoss: false })), "jumpscare: sender not the boss");
+  check(!jumpscareOk(Object.assign({}, js, { panelOpen: true })) && !jumpscareOk(Object.assign({}, js, { visible: false })), "jumpscare: never while a panel is open / the tab hidden");
+  check(near(segDist(1, 5, 0, 0, 0, 1, 9), 1) && near(segDist(0, 12, 0, 0, 0, 1, 9), 3), "segDist");
+
+  // ---- the wig flight (pure)
+  const f = { ox: 0, oy: 1, oz: 0, dx: 0, dz: 1, x: 0, y: 1, z: 0, t: 0, homing: false };
+  const p = flightOut(f, WIG.OUT_T, {});
+  check(near(p.z, 9, 1e-9) && near(p.x, 1.6, 1e-9), "wig: out 9 m along v, 1.6 m to the thrower's right at 0.55 s", p.x.toFixed(2) + "," + p.z.toFixed(2));
+  const pl = flightOut({ ox: 0, oy: 1, oz: 0, dx: 1, dz: 0 }, WIG.OUT_T, {});
+  check(near(pl.x, 9, 1e-9) && near(pl.z, -1.6, 1e-9), "wig: right of +X is -Z", pl.x + "," + pl.z);
+  let res = "fly", tt = 0;
+  while (res === "fly" && tt < 5) { res = flightStep(f, 1 / 60, 0, 1, 0); tt += 1 / 60; }
+  check(res === "home" && tt > 0.55 && tt < 1.5, "wig: comes home to a standing thrower", res + " at " + tt.toFixed(2) + " s");
+  const f2 = { ox: 0, oy: 1, oz: 0, dx: 0, dz: 1, x: 0, y: 1, z: 0, t: 0, homing: false };
+  res = "fly"; tt = 0; let hx = 0;
+  while (res === "fly" && tt < 5) { hx += (1 / 60) * 16; res = flightStep(f2, 1 / 60, hx, 1, 0); tt += 1 / 60; } // a thrower running away at 16 m/s
+  check(res === "timeout" && near(tt, WIG.MAX_T, 0.05), "wig: max flight 3 s, then it poofs back", res + " " + tt.toFixed(2));
+  // the layout
+  check(ARENA_LAYOUT.pads.length === 6 && ARENA_LAYOUT.pads.every((q) => near(Math.hypot(q.x, q.z), 18, 0.01)), "layout: 6 pads at r 18");
+  check(near(ARENA_LAYOUT.pads[0].x, 9, 0.01) && near(ARENA_LAYOUT.pads[0].z, 15.588, 0.01), "layout: pad 0 at 30 deg from +Z toward +X", ARENA_LAYOUT.pads[0].x + "," + ARENA_LAYOUT.pads[0].z);
+  check(ARENA_LAYOUT.protect.length === 6 + 1 + 1 + 3, "layout: protected zones (6 pads, pool, throne, 3 dummies)");
+}
+
+// =====================================================================================================================
+// UNIT: two simulated clients wired through an event bus (no relay)
+// =====================================================================================================================
+const POOL_R = ARENA_LAYOUT.poolR, PADS = ARENA_LAYOUT.pads;
+const worldStub = {
+  padAt(x, z) { for (let i = 0; i < 6; i++) if (Math.hypot(x - PADS[i].x, z - PADS[i].z) < 3) return i; return -1; },
+  inPool(x, z) { return x * x + z * z <= POOL_R * POOL_R; },
+  farthestPad(x, z) { let b = PADS[0], bd = -1; for (const p of PADS) { const d = Math.hypot(p.x - x, p.z - z); if (d > bd) { bd = d; b = p; } } return b; },
+  nearestPad(x, z) { let b = PADS[0], bd = 1e9; for (const p of PADS) { const d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; b = p; } } return b; },
+  heightAt() { return 0; }, dummies: [], hits: [], hitDummy(i) { this.hits.push(i); },
+};
+function makeSim() {
+  const sim = { t: 0, clients: [], queue: [], lag: 0.08 };
+  sim.now = () => sim.t * 1000;
+  sim.client = function (name, pid, opts) {
+    const C = { name, pid, ring: [], seq: 0, look: opts.look || {}, bt: opts.bt || "11111111011111111", events: [], hints: [], prompt: null, dirtyN: 0 };
+    const player = C.player = {
+      x: opts.x || 0, y: 0, z: opts.z || 0, yaw: opts.yaw || 0, vy: 0, kx: 0, kz: 0, lock: 0, face: null, enabled: true, grounded: true, speed: 0,
+      maxSpeed: 3, invuln: 0, hidden: false, inWater: false, kDampAir: 7, gravity: 17,
+      teleport(x, z, yaw) { this.x = x; this.z = z; this.yaw = yaw || 0; this.y = 0; this.vy = 0; this.kx = this.kz = 0; this.teleported = (this.teleported || 0) + 1; },
+      stop() {},
+    };
+    const calls = C.calls = [];
+    const rec = (n) => (...a) => { calls.push(n); return n === "sting" ? 0.5 : n === "tailSlap" ? 0.7 : n === "zap" ? 0.8 : n === "trick" ? 1.0 : undefined; };
+    const platypus = C.platypus = { group: { scale: { v: 1, setScalar(s) { this.v = s; } } }, stingHitTime: 0.25, slapHitTime: 0.28, zapFireTime: 0.42,
+      sting: rec("sting"), tailSlap: rec("tailSlap"), zap: rec("zap"), trick: rec("trick"), hurt: rec("hurt"), collapse: rec("collapse"), revive: rec("revive"),
+      scream: rec("scream"), screamCharge: rec("screamCharge"), fire: rec("fire"), throwAnim: rec("throwAnim"), cheer: rec("cheer"), jump: rec("jump"), pose: rec("pose") };
+    const ui = { hint(t) { C.hints.push(t); }, setTricks() {}, setTrickState() {}, setAction(l) { C.prompt = l; } };
+    const health = { on: false, hp: 0, max: 5, enable(o) { this.on = true; this.max = o.max; this.hp = o.max; }, set(h) { this.hp = h; }, disable() { this.on = false; } };
+    const ctx = C.ctx = { THREE, player, platypus, ui, health, fx: null, audio: null, floorAt: () => 0, input: { held: (n) => !!(C.held && C.held[n]) }, abilities: null, touch: false };
+    const others = () => sim.clients.filter((k) => k !== C);
+    const peerOf = (K) => K.peerView || (K.peerView = {
+      id: "r_" + K.name, pid: K.pid, name: K.name, get live() { return !K.gone; }, get ko() { return K.combat.ko; }, get look() { return K.look; },
+      get state() { return { bt: K.bt, wig: K.wig.wire(), hp: K.combat.hp }; }, get lastHeard() { return K.silentSince ? K.silentSince : performance.now(); }, dupPid: false, get hp() { return K.combat.hp; },
+    });
+    C.peerOf = peerOf;
+    const emit = (ev) => { C.seq++; const e = Object.assign({ s: C.seq }, ev); C.ring.push(e); C.events.push(e); for (const K of others()) sim.queue.push({ at: sim.t + sim.lag, to: K, from: C, ev: e }); return C.seq; };
+    const targets = [];
+    C.combat = createArenaCombat(ctx, {
+      world: worldStub, sound: null, now: sim.now,
+      emit, dirty: () => { C.dirtyN++; }, myPid: () => pid,
+      targets() { targets.length = 0; for (const K of others()) if (!K.gone) targets.push({ pid: K.pid, x: K.player.x, y: K.player.y, z: K.player.z, r: 0.35, alive: !K.combat.ko, targetable: !K.combat.ko && worldStub.padAt(K.player.x, K.player.z) < 0, peer: peerOf(K) }); return targets; },
+      attacker(peer) { const K = sim.clients.find((k) => k.pid === peer.pid); return K ? { live: !K.gone, bt: K.bt, look: K.look, holdsWig: C.wig.holdsWigOf(K.pid), ko: K.combat.ko, pid: K.pid } : null; },
+      posOf(p, o2) { const K = sim.clients.find((k) => k.pid === p); if (!K) return false; o2.x = K.player.x; o2.y = K.player.y; o2.z = K.player.z; return true; },
+      onFeed(by, victim) { (sim.feed = sim.feed || []).push(by + ">" + victim); },
+      hint(t) { C.hints.push(t); },
+    });
+    C.wig = createArenaWig(ctx, {
+      cos: null, group: null, sound: null, now: sim.now, myPid: () => pid, emit, dirty: () => { C.dirtyN++; },
+      me: () => ({ x: player.x, y: player.y, z: player.z, yaw: player.yaw, look: C.look, ko: C.combat.ko }),
+      peers: () => others().filter((K) => !K.gone).map(peerOf),
+      posOf(p, o2) { const K = sim.clients.find((k) => k.pid === p && !k.gone); if (!K) return false; o2.x = K.player.x; o2.y = K.player.y; o2.z = K.player.z; return true; },
+      headOf: () => null, setWigOff(p, off) { (C.wigOff = C.wigOff || {})[p] = off; },
+      canThrow: () => C.combat.canAttack(true), markShot: (ch) => C.combat.markShot(ch),
+      onHitMe: (peer, x, z) => C.combat.onWigHit(peer, x, z), hint(t) { C.hints.push(t); }, setPrompt(l) { C.prompt = l; },
+    });
+    C.combat.enter({ bt: C.bt, look: C.look, moves: opts.moves });
+    C.wig.enter();
+    sim.clients.push(C);
+    return C;
+  };
+  sim.step = function (dt) {
+    sim.t += dt;
+    for (let i = 0; i < sim.queue.length; i++) {
+      const q = sim.queue[i];
+      if (q.at > sim.t) continue;
+      sim.queue.splice(i, 1); i--;
+      if (q.to.gone || q.from.gone) continue;
+      const peer = q.to.peerOf(q.from);
+      q.to.combat.onEvent(peer, q.ev); q.to.wig.onEvent(peer, q.ev);
+    }
+    for (const C of sim.clients) {
+      if (C.gone) continue;
+      const P = C.player;
+      // a tiny physics: knock-back decays, gravity, locks
+      P.x += P.kx * dt; P.z += P.kz * dt;
+      const damp = P.grounded ? 7 : P.kDampAir; P.kx *= Math.exp(-damp * dt); P.kz *= Math.exp(-damp * dt);
+      if (!P.grounded || P.vy > 0) { P.vy -= 17 * dt; P.y += P.vy * dt; if (P.y <= 0) { P.y = 0; P.vy = 0; P.grounded = true; } else P.grounded = false; }
+      if (P.lock > 0) P.lock = Math.max(0, P.lock - dt);
+      if (P.invuln > 0) P.invuln = Math.max(0, P.invuln - dt);
+      P.inWater = worldStub.inPool(P.x, P.z);
+      C.combat.update(dt); C.wig.update(dt);
+    }
+  };
+  sim.run = function (secs, dt) { dt = dt || 1 / 60; const n = Math.round(secs / dt); for (let i = 0; i < n; i++) sim.step(dt); };
+  sim.until = function (pred, secs, dt) { dt = dt || 1 / 60; const n = Math.round(secs / dt); for (let i = 0; i < n; i++) { if (pred()) return true; sim.step(dt); } return pred(); };
+  return sim;
+}
+const PA = "aaaaaaaaaaaa", PB = "bbbbbbbbbbbb", PC = "cccccccccccc";
+
+function unitSim() {
+  // ---- a sting: the attacker never changes the victim's hearts; the VICTIM does, and says "ow"
+  let sim = makeSim();
+  let A = sim.client("A", PA, { x: 0, z: -12, yaw: 0 }), B = sim.client("B", PB, { x: 0, z: -11, yaw: Math.PI });
+  check(A.combat.hp === 10 && B.combat.hp === 10, "sim: both start with 5 hearts (10 half)");
+  check(A.combat.perform("sting"), "sim: A stings");
+  sim.run(0.2);
+  check(B.combat.hp === 10, "sim: before the hit time nothing happened", B.combat.hp);
+  sim.run(0.3);
+  const hit = A.events.find((e) => e.k === "hit" && e.a === "sting");
+  check(hit && hit.to[0] === PB, "sim: A published ONE hit event naming B", hit && JSON.stringify(hit));
+  check(B.combat.hp === 8, "sim: B (the victim) took 1 heart", B.combat.hp);
+  check(A.combat.hp === 10, "sim: A's own hearts untouched");
+  check(B.events.some((e) => e.k === "ow" && e.by === PA && e.a === "sting"), "sim: B published { k: ow, by: A }");
+  check(B.combat.statuses().venom > 0 && B.player.maxSpeed < 3, "sim: venom slows B", B.player.maxSpeed.toFixed(2));
+  sim.run(2);
+  check(near(B.player.maxSpeed, 3, 1e-6), "sim: venom wears off");
+
+  // ---- a forged hit (B claims a slap it does not have) is refused by the victim A
+  sim = makeSim();
+  A = sim.client("A", PA, { x: 0, z: -12 }); B = sim.client("B", PB, { x: 0, z: -11, yaw: Math.PI, bt: bt(4) });
+  B.combat.onAction("tailSlap"); // locked: does nothing locally
+  check(!B.events.some((e) => e.k === "hit"), "sim: a locked slap does nothing for its player");
+  // forge it on the wire
+  A.combat.onEvent(A.peerOf(B), { s: 99, k: "hit", a: "slap", to: [PA], p: [0, -11], d: [0, -1] });
+  check(A.combat.hp === 10 && A.combat.lastCheck === "locked", "sim: the victim refuses a forged slap", A.combat.lastCheck);
+
+  // ---- safe pads: no damage taken or dealt there
+  sim = makeSim();
+  A = sim.client("A", PA, { x: PADS[0].x, z: PADS[0].z }); B = sim.client("B", PB, { x: PADS[0].x + 0.8, z: PADS[0].z });
+  check(!A.combat.perform("sting"), "sim: no attacking from a safe pad");
+  check(A.hints.some((h) => /SAFE/.test(h)), "sim: ... with a hint", A.hints[0]);
+  B.combat.onEvent(B.peerOf(A), { s: 5, k: "hit", a: "sting", to: [PB], p: [PADS[0].x + 5, PADS[0].z + 5], d: [1, 0] });
+  check(B.combat.hp === 10 && B.combat.lastCheck === "safe", "sim: a victim on a pad takes nothing", B.combat.lastCheck);
+
+  // ---- tail slap: knock-back + knocked down
+  sim = makeSim();
+  A = sim.client("A", PA, { x: 0, z: -12 }); B = sim.client("B", PB, { x: 1.2, z: -12 });
+  A.combat.perform("slap"); sim.run(0.45);
+  check(B.combat.hp === 8 && B.player.lock > 0, "sim: slap -> 1 heart + knocked down", B.combat.hp + " lock " + B.player.lock.toFixed(2));
+  check(B.player.x > 1.4, "sim: slap knocks B away", B.player.x.toFixed(2));
+
+  // ---- scream: a ring at 12 m/s; jumping dodges it
+  sim = makeSim();
+  A = sim.client("A", PA, { x: 0, z: -12 }); B = sim.client("B", PB, { x: 4, z: -12 }); const C = sim.client("C", PC, { x: -4, z: -12 });
+  A.combat.perform("scream");
+  B.player.vy = 6; B.player.grounded = false; // B jumps right away: airborne when the front arrives (~0.33 s + lag)
+  sim.run(0.8);
+  check(C.combat.hp === 8, "sim: scream hits the grounded C", C.combat.hp);
+  check(B.combat.hp === 10 && B.hints.some((h) => /Dodged/.test(h)), "sim: B jumped and dodged the scream", B.combat.hp);
+
+  // ---- pulse: only in the pool, only victims in the pool
+  sim = makeSim();
+  A = sim.client("A", PA, { x: 0, z: 2 }); B = sim.client("B", PB, { x: 3, z: 2 }); const D = sim.client("C", PC, { x: 9, z: 2 });
+  sim.run(0.05);
+  A.combat.perform("pulse"); sim.run(0.7);
+  check(B.combat.hp === 8 && B.combat.stunned, "sim: pulse stuns + hurts B in the pool", B.combat.hp);
+  check(D.combat.hp === 10, "sim: C outside the pool is untouched");
+  const A2 = makeSim(); const X = A2.client("X", PA, { x: 0, z: 15 }); A2.client("Y", PB, { x: 1, z: 15 });
+  check(!X.combat.perform("pulse") && X.hints.some((h) => /Splash Pool/.test(h)), "sim: pulse on dry land -> a hint, nothing happens");
+
+  // ---- potion: plush for 3 s, no damage, slower
+  sim = makeSim();
+  A = sim.client("A", PA, { x: 0, z: -14 }); B = sim.client("B", PB, { x: 0, z: -9 });
+  A.combat.perform("potion", PB); sim.run(1.0);
+  check(B.combat.plush && B.combat.hp === 10 && near(B.player.maxSpeed, 1.5, 1e-6), "sim: potion -> plush, no damage, speed x0.5", B.player.maxSpeed);
+  check(!B.combat.perform("sting"), "sim: a plush toy can't attack");
+  sim.run(3.2);
+  check(!B.combat.plush && near(B.player.maxSpeed, 3, 1e-6), "sim: plush wears off after 3 s");
+
+  // ---- magnet pulls, alarm hops, laser is jumped
+  sim = makeSim();
+  A = sim.client("A", PA, { x: 0, z: -12, look: { hat: "alarm" } }); B = sim.client("B", PB, { x: 3, z: -12 });
+  A.combat.perform("magnet"); sim.run(0.15);
+  check(B.player.kx < -5 && B.combat.hp === 10, "sim: magnet pulls B toward A (no damage)", B.player.kx.toFixed(1));
+  sim.run(1);
+  A.combat.perform("ring"); sim.run(0.15);
+  check(B.player.vy > 0 || B.player.y > 0, "sim: Alarm! makes B hop", B.player.vy.toFixed(2));
+  sim.run(1.5);
+  B.player.x = 0; B.player.z = -8; A.player.yaw = 0;
+  A.combat.perform("laser"); sim.run(0.35);
+  B.player.vy = 6; B.player.grounded = false;
+  sim.run(0.4);
+  check(B.combat.hp === 10, "sim: laser jumped over", B.combat.hp);
+  sim.run(5.5); A.combat.perform("laser"); sim.run(0.8);
+  check(B.combat.hp === 8, "sim: laser hits a grounded B", B.combat.hp);
+
+  // ---- the foam blaster: half a heart
+  sim = makeSim();
+  A = sim.client("A", PA, { x: 0, z: -14 }); B = sim.client("B", PB, { x: 0, z: -6 });
+  A.combat.perform("blaster", PB); sim.run(0.2);
+  check(B.combat.hp === 9, "sim: a foam shot = half a heart", B.combat.hp);
+
+  // ---- KO poof and respawn at the pad farthest from the attacker, 2 s invulnerable
+  sim = makeSim();
+  A = sim.client("A", PA, { x: 0, z: -12 }); B = sim.client("B", PB, { x: 0, z: -11, yaw: Math.PI });
+  for (let i = 0; i < 5; i++) { A.player.yaw = 0; A.combat.perform("sting"); sim.run(0.6); }
+  check(B.combat.ko && B.combat.hp === 0, "sim: 5 stings -> B knocked out", B.combat.hp);
+  check(B.events.some((e) => e.k === "ko" && e.by === PA) && (sim.feed || []).includes(PA + ">" + PB), "sim: B published ko by A + the kill feed line");
+  check(B.player.enabled === false && B.calls.includes("collapse"), "sim: B collapses, can't move");
+  sim.run(1);
+  check(B.player.hidden === true, "sim: after 0.7 s B poofs (hidden)");
+  A.player.yaw = 0; A.combat.perform("sting"); sim.run(0.5);
+  check(B.combat.hp === 0, "sim: a KO'd player can't be hit");
+  sim.run(2);
+  const far = worldStub.farthestPad(0, -12);
+  check(!B.combat.ko && B.combat.hp === 10 && Math.hypot(B.player.x - far.x, B.player.z - far.z) < 0.01, "sim: respawn 3 s later at the pad farthest from A", B.player.x.toFixed(1) + "," + B.player.z.toFixed(1));
+  check(B.combat.invuln && B.player.enabled && !B.player.hidden, "sim: 2 s invulnerable after the respawn");
+  check(B.combat.bonks.get(PA) === 1 && A.combat.bonks.get(PA) === 1, "sim: both count the bonk");
+
+  // ---- rewind brings back position and hearts
+  sim = makeSim();
+  A = sim.client("A", PA, { x: 0, z: -12 }); B = sim.client("B", PB, { x: 6, z: -12 });
+  sim.run(3.2);
+  B.player.x = 0; B.player.z = -11; sim.run(0.1);
+  A.combat.perform("sting"); sim.run(0.5);
+  check(B.combat.hp === 8, "sim: B hurt before the rewind");
+  B.combat.perform("rewind");
+  check(B.combat.hp === 10 && Math.hypot(B.player.x - 6, B.player.z + 12) < 0.01, "sim: rewind -> 3 s ago (place + hearts)", B.player.x + "," + B.player.z);
+
+  // ---- flip dodges (invulnerable 0.4 s)
+  sim = makeSim();
+  A = sim.client("A", PA, { x: 0, z: -12 }); B = sim.client("B", PB, { x: 0, z: -11 });
+  A.combat.perform("sting"); sim.run(0.1); B.combat.perform("flip"); sim.run(0.4);
+  check(B.combat.hp === 10, "sim: a backflip at the right time dodges a sting", B.combat.lastCheck);
+
+  // ---- the boomerang wig: throw, hit, home
+  sim = makeSim(); sim.lag = 0.1;
+  A = sim.client("A", PA, { x: 0, z: -14, look: { held: "wig" } }); B = sim.client("B", PB, { x: 0.4, z: -9 });
+  check(A.wig.canThrow && !B.wig.canThrow, "wig: only the wearer can throw");
+  check(A.wig.throwNow(0, 1), "wig: A throws");
+  check(A.events.some((e) => e.k === "wig" && e.of === PA), "wig: a throw event");
+  sim.run(0.1);
+  check(A.wigOff && A.wigOff[PA] === true, "wig: the owner's worn wig hides while it flies");
+  sim.run(0.6);
+  check(B.combat.hp === 8, "wig: B's own simulation hit B (1 heart)", B.combat.hp);
+  check(B.events.filter((e) => e.k === "ow" && e.a === "wig").length === 1, "wig: one hit per throw");
+  sim.until(() => !A.wig.flights.some((f) => f.on) && !B.wig.flights.some((f) => f.on), 4);
+  check(!A.wig.flights.some((f) => f.on) && !B.wig.flights.some((f) => f.on), "wig: it came home (both views)");
+  sim.run(0.1);
+  check(A.wigOff[PA] === false, "wig: back on the owner's head");
+  // ---- catching: B stands in the path; the owner A grants it; B throws it; 30 s later A takes it back
+  sim = makeSim(); sim.lag = 0.06;
+  A = sim.client("A", PA, { x: 0, z: -14, look: { held: "wig" } }); B = sim.client("B", PB, { x: 2.2, z: -6 });
+  B.combat.hp = 10;
+  A.wig.throwNow(0, 1);
+  const ok = sim.until(() => B.wig.catchableNow, 1.2);
+  check(ok && B.prompt === "CATCH!", "wig: the CATCH! prompt appears near a flying wig", B.prompt);
+  check(B.wig.catchNow(), "wig: B claims the catch");
+  sim.run(0.3);
+  check(A.wig.held && A.wig.held.by === PB, "wig: the owner A granted it to B", JSON.stringify(A.wig.state().held));
+  check(B.wig.holding && B.wig.holding.of === PA && B.hints.some((h) => /Got it/.test(h)), "wig: B holds A's wig (Got it!)");
+  check(!A.wig.throwNow(0, 1) && A.hints.some((h) => /Taken by/.test(h)), "wig: A can't throw while B has it (Taken by...)", A.hints[A.hints.length - 1]);
+  // B throws the caught wig at A
+  B.player.yaw = Math.atan2(A.player.x - B.player.x, A.player.z - B.player.z);
+  const dx = A.player.x - B.player.x, dz = A.player.z - B.player.z, dl = Math.hypot(dx, dz);
+  check(B.wig.throwNow(dx / dl, dz / dl), "wig: the catcher throws it");
+  check(B.events.some((e) => e.k === "wig" && e.of === PA), "wig: the throw carries of: owner");
+  sim.until(() => !B.wig.flights.some((f) => f.on), 4);
+  check(B.wig.holding && B.wig.holding.of === PA, "wig: it flew back to the catcher");
+  sim.run(31);
+  check(!A.wig.held && !B.wig.holding, "wig: after 30 s the owner takes it back");
+  check(A.wig.canThrow, "wig: A can throw again");
+  // ---- a claim for a wig that is already home loses
+  sim = makeSim(); sim.lag = 0.3;
+  A = sim.client("A", PA, { x: 0, z: -14, look: { held: "wig" } }); B = sim.client("B", PB, { x: 2.2, z: -6 });
+  A.wig.throwNow(0, 1);
+  sim.until(() => B.wig.catchableNow, 1.5);
+  // the wig gets home on A's screen before the claim arrives
+  for (const f of A.wig.flights) f.on = false;
+  B.wig.catchNow(); sim.run(1.5);
+  check(!A.wig.held && !B.wig.holding && B.hints.some((h) => /Missed/.test(h)), "wig: a late claim loses (Missed!)");
+  // ---- the catcher is KO'd -> back to the owner
+  sim = makeSim(); sim.lag = 0.05;
+  A = sim.client("A", PA, { x: 0, z: -14, look: { held: "wig" } }); B = sim.client("B", PB, { x: 2.2, z: -6 }); const K = sim.client("C", PC, { x: 2.2, z: -7.2 });
+  A.wig.throwNow(0, 1); sim.until(() => B.wig.catchableNow, 1.2); B.wig.catchNow(); sim.run(0.3);
+  check(A.wig.held && A.wig.held.by === PB, "wig: B caught it (3 players)");
+  check(K.wig.holderOf(PA) === PB, "wig: the third player sees B holding A's wig");
+  for (let i = 0; i < 5; i++) { K.player.yaw = Math.atan2(B.player.x - K.player.x, B.player.z - K.player.z); K.combat.perform("sting"); sim.run(0.6); }
+  check(B.combat.ko, "wig: B KO'd");
+  sim.run(0.2);
+  check(!A.wig.held && !B.wig.holding, "wig: KO -> the wig goes home to its owner");
+  // ---- the owner leaves: the flying wig poofs
+  sim = makeSim();
+  A = sim.client("A", PA, { x: 0, z: -14, look: { held: "wig" } }); B = sim.client("B", PB, { x: 6, z: -6 });
+  A.wig.throwNow(0, 1); sim.run(0.7);
+  A.gone = true; sim.run(0.6);
+  check(!B.wig.flights.some((f) => f.on), "wig: owner gone -> it simply poofs on the others' screens");
+}
+
+async function runUnit() {
+  try { unitPure(); } catch (e) { check(false, "unitPure threw", e.stack || e); }
+  try { unitSim(); } catch (e) { check(false, "unitSim threw", e.stack || e); }
+  H.done = true;
+  const d = document.createElement("div"); d.className = H.fail ? "bad" : "ok";
+  d.textContent = "\n" + H.pass + " passed, " + H.fail + " failed";
+  out.appendChild(d);
+}
+
+// =====================================================================================================================
+// VIEW: the real world + fake peers
+// =====================================================================================================================
+async function runView() {
+  out.remove();
+  const [{ createArenaWorld }, { createArenaRemote }, { createFx }, { createPlatypus }, { createArenaWig: mkWig }] = await Promise.all([
+    import("../src/arena-world.js"), import("../src/arena-remote.js"), import("../src/fx.js"), import("../src/platypus.js"), import("../src/arena-wig.js")]);
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+  document.body.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 240);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.2); scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffffff, 2); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -20; sun.shadow.camera.right = sun.shadow.camera.top = 20; sun.shadow.camera.far = 80;
+  scene.add(sun); scene.add(sun.target);
+  const fx = createFx(THREE); scene.add(fx.group);
+  const platypus = createPlatypus(THREE);
+  const shared = {};
+  const scr = { x: 0, y: 0, visible: false }, pv = new THREE.Vector3();
+  const ctx = {
+    THREE, renderer, scene, camera, fx, audio: null, platypus,
+    shared(k, mk) { return k in shared ? shared[k] : (shared[k] = mk()); },
+    project(v, o2, yOff) { pv.copy(v.isObject3D ? v.getWorldPosition(pv) : v); pv.y += yOff || 0; pv.project(camera); o2.visible = pv.z < 1 && Math.abs(pv.x) < 1.1 && Math.abs(pv.y) < 1.1; o2.x = (pv.x * 0.5 + 0.5) * innerWidth; o2.y = (-pv.y * 0.5 + 0.5) * innerHeight; return o2; },
+  };
+  const world = createArenaWorld(ctx);
+  scene.add(world.group);
+  const env = world.env;
+  scene.background = new THREE.Color(env.background);
+  scene.fog = new THREE.Fog(env.fog[0], env.fog[1], env.fog[2]);
+  hemi.color.set(env.hemi[0]); hemi.groundColor.set(env.hemi[1]); hemi.intensity = env.hemi[2];
+  sun.color.set(env.sun[0]); sun.intensity = env.sun[1];
+  camera.far = env.far; camera.updateProjectionMatrix();
+  if (fx.setSun) fx.setSun(env.sunDir[0], env.sunDir[1], env.sunDir[2]);
+  // me: on pad 3 (south-ish), facing the centre
+  const P = { x: 0, y: 0, z: 0, yaw: 0, look: { held: "wig" }, ko: false };
+  const pad = world.spawnPads[3];
+  P.x = pad.x; P.z = pad.z; P.yaw = pad.yaw; P.y = world.heightAt(P.x, P.z);
+  world.group.add(platypus.group);
+  const meAnim = { speed: 0, maxSpeed: 3, grounded: true, vy: 0, turn: 0, moving: false, time: 0 };
+  // fake peers (local test only, never sent anywhere; they carry a TEST tag)
+  const HATS = ["beach", "umbrella", "alarm", "tophat", "tallhat", "crown", "hghat", ""];
+  const peers = new Map();
+  let nPeers = 0;
+  function setPeers(n) {
+    peers.clear();
+    for (let i = 0; i < n; i++) {
+      const pid = (0x100000000000 + i * 0x1111111).toString(16).slice(-12);
+      const ring = i < 5 ? 5 + i * 1.3 : 9 + (i % 7) * 2.6;
+      peers.set("f" + i, { id: "f" + i, pid, name: "TEST " + (i + 1), live: true, fake: true, hp: 10 - (i % 4), ko: false, flying: false,
+        look: { hat: HATS[i % HATS.length], held: i === 1 ? "wig" : "", skin: i % 5 === 3 ? "green" : i % 5 === 4 ? "magma" : "" },
+        state: { bt: ALL1, ty: i === 2 ? 1 : 0 }, path: { cx: P.x * 0.55, cz: P.z * 0.55 - 2, r: ring, w: (i % 2 ? 1 : -1) * (0.25 + 0.05 * (i % 3)), ph: i * 1.7 } });
+    }
+    nPeers = n;
+  }
+  const t0 = performance.now();
+  const net = {
+    peers,
+    sample(peer, o2) {
+      const t = (performance.now() - t0) / 1000 * (view.freeze ? 0 : 1) + view.tShift, p = peer.path;
+      const a = p.ph + t * p.w;
+      o2.x = p.cx + Math.sin(a) * p.r; o2.z = p.cz + Math.cos(a) * p.r;
+      o2.y = world.heightAt(o2.x, o2.z);
+      const sp = Math.abs(p.w) * p.r;
+      o2.vx = Math.cos(a) * p.r * p.w; o2.vz = -Math.sin(a) * p.r * p.w;
+      o2.yaw = Math.atan2(o2.vx, o2.vz);
+      const sneak = peer.id === "f4";
+      o2.anim = MV.packAnim(sneak ? "x" : sp > 2.2 ? "r" : "w", "-", 0, 0, sp * 10);
+      return true;
+    },
+    leader() { const f = peers.values().next().value; return f ? { pid: f.pid, me: false } : { pid: "me", me: true }; },
+  };
+  const remote = createArenaRemote(ctx, { cos: null, group: world.group, net, myPid: () => "ffffffffffff", me: () => P, sensing: () => false, perms: (pid) => (pid.endsWith("1") ? { build: true } : null) });
+  // the wig: my own throw for the screenshot
+  const wig = mkWig(ctx, { cos: null, group: world.group, myPid: () => "ffffffffffff", emit: () => 1, dirty() {}, me: () => P, peers: () => [], posOf: (pid, o2) => { o2.x = P.x; o2.y = P.y; o2.z = P.z; return true; }, headOf: () => null, setWigOff() {}, canThrow: () => true, markShot() {}, onHitMe() {}, hint() {}, setPrompt() {} });
+  wig.enter();
+  // tags (a tiny stand-in for arenaui.tags)
+  const tagsEl = document.createElement("div"); tagsEl.id = "tags"; document.body.appendChild(tagsEl);
+  const hud = document.createElement("div"); hud.id = "hud"; document.body.appendChild(hud);
+  const tagDivs = []; const rows = [];
+  for (let i = 0; i < 10; i++) { const d = document.createElement("div"); d.className = "tag"; d.style.display = "none"; tagsEl.appendChild(d); tagDivs.push(d); }
+  const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
+  const SHOTS = {
+    spawn: () => { camPos.set(P.x - Math.sin(P.yaw) * 3.7, P.y + 1.9, P.z - Math.cos(P.yaw) * 3.7); camLook.set(P.x + Math.sin(P.yaw) * 2, P.y + 0.4, P.z + Math.cos(P.yaw) * 2); },
+    centre: () => { camPos.set(9, 4.5, -11); camLook.set(0, 0, 0); },
+    throne: () => { camPos.set(4, 3.2, 20); camLook.set(0, 2.2, 30); },
+    training: () => { camPos.set(3, 2.4, -24); camLook.set(0, 0.8, -30); },
+    fence: () => { camPos.set(-20, 5, -26); camLook.set(-27, 1, -31); },
+    peers: () => { camPos.set(P.x - Math.sin(P.yaw) * 6, P.y + 3.4, P.z - Math.cos(P.yaw) * 6); camLook.set(P.x + Math.sin(P.yaw) * 6, 0.3, P.z + Math.cos(P.yaw) * 6); },
+    top: () => { camPos.set(0, 70, -38); camLook.set(0, 0, 4); },
+  };
+  let cur = "spawn"; SHOTS[cur]();
+  let last = performance.now(), frames = 0;
+  const view = window.__view = {
+    ready: false, freeze: false, tShift: 0,
+    shot(name) { cur = SHOTS[name] ? name : "spawn"; SHOTS[cur](); return cur; },
+    setPeers(n) { setPeers(n); remote.reset(); return n; },
+    wigThrow() { P.look = { held: "wig" }; return wig.throwNow(Math.sin(P.yaw), Math.cos(P.yaw)); },
+    stats() {
+      const info = renderer.info.render;
+      return { calls: info.calls, tris: info.triangles, world: world.stats(), remote: remote.stats(), peers: nPeers, tags: rows.count || 0, frames, programs: renderer.info.programs ? renderer.info.programs.length : -1 };
+    },
+    heightAt: (x, z) => world.heightAt(x, z), waterAt: (x, z) => world.waterAt(x, z), inPool: (x, z) => world.inPool(x, z),
+    layout: () => ({ pads: world.spawnPads, throne: { x: world.throne.x, z: world.throne.z, seat: world.throne.seat } }),
+    setBoss(n) { return world.setBossName(n); },
+    breakdown() { const r = []; world.group.traverseVisible((o) => { if (o.isMesh) { const g = o.geometry, n = g.index ? g.index.count / 3 : g.attributes.position.count / 3; r.push([o.name || o.parent.name || "?", o.isInstancedMesh ? o.count : 1, Math.round(n), Math.round(n * (o.isInstancedMesh ? o.count : 1))]); } }); return r.sort((a, b) => b[3] - a[3]); },
+  };
+  setPeers(+(Q.get("peers") || 5));
+  world.setBossName("TEST 1");
+  function frame() {
+    const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now; frames++;
+    world.update(dt, now / 1000, camLook.x, camLook.z); // the field follows what the camera looks at (in the game: the player)
+    meAnim.time = now / 1000; platypus.group.position.set(P.x, P.y, P.z); platypus.group.rotation.y = P.yaw; platypus.update(dt, meAnim);
+    camera.position.copy(camPos); camera.lookAt(camLook);
+    remote.update(dt, now / 1000);
+    wig.update(dt);
+    fx.update(dt, now / 1000);
+    sun.position.set(P.x + env.sunDir[0] * 30, env.sunDir[1] * 30, P.z + env.sunDir[2] * 30); sun.target.position.set(P.x, 0, P.z);
+    renderer.render(scene, camera);
+    remote.tagRows(rows);
+    for (let i = 0; i < 10; i++) {
+      const r = rows[i], d = tagDivs[i];
+      if (!r || !r.show || i >= (rows.count || 0)) { d.style.display = "none"; continue; }
+      d.style.display = ""; d.style.left = r.x + "px"; d.style.top = r.y + "px"; d.style.color = r.color;
+      d.innerHTML = (r.boss ? "\u{1F451} " : "") + r.name.replace(/[<&]/g, "") + (r.build ? " \u{1F528}" : "") + (r.typing ? " …" : "") + (r.hearts >= 0 ? " " + "♥".repeat(Math.ceil(r.hearts / 2)) : "") + (r.test ? "<i>TEST</i>" : "");
+    }
+    const s = renderer.info.render;
+    hud.textContent = cur + " | calls " + s.calls + " | tris " + s.triangles + " | peers " + nPeers;
+    view.ready = frames > 5;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+if (MODE === "view") runView().catch((e) => { console.error(e); document.body.textContent = "VIEW ERROR " + (e.stack || e); });
+else runUnit();
+</script>
+</body>
+</html>

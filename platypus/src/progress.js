@@ -7,8 +7,32 @@
 // ENDINGS (LEVELS4.md A4): setEnding(16, "secret") etc. are stored as per-level flags "16.end_secret" in the same
 // document, so they travel in every copy, the cloud backup and the save link, and merge as a union (flags merge by
 // max). beat(n, { beat: false, unlock: false }) finishes a level without ticking it or opening the next one.
-import { createSaveStore, beatenAt, setBeaten, blankMg, MG_LOW, MG_COUNT } from "./save.js";
+// INVENTORY + ARENA (ARENA.md A1 / A2): progress.inv (owned items are DERIVED from the levels beaten through
+// cosmetics-data.js, never stored, so existing players own everything they already earned), progress.arena (arena
+// seconds, first-time flags) and progress.cos (equip, shirt text, moves, mute / block, settings, the arena id).
+import { createSaveStore, beatenAt, setBeaten, blankMg, MG_LOW, MG_COUNT, COS_SLOTS, resetCos, checkShirtText } from "./save.js";
 export { MG_LOW, MG_COUNT };
+// cosmetics-data.js (COSMETICS owner) is THE item table; loaded without a static import so the game still boots on a
+// build without it. Until it is there, this copy of its unlock columns (ARENA.md A4.1; bits are FOREVER) answers.
+const CD = await import("./cosmetics-data.js").catch(() => null);
+const FALLBACK_ITEMS = [
+  ["beach", "hat", 2], ["umbrella", "hat", 3], ["dj", "shirt", 4], ["alarm", "hat", 5], ["tophat", "hat", 6], ["tallhat", "hat", 7],
+  ["suit", "shirt", 8], ["wig", "held", 9], ["green", "skin", 10], ["crown", "hat", 11], ["magma", "skin", 12], ["hgarmor", "shirt", 13],
+  ["hghat", "hat", 13], ["sandals", "feet", 13], ["grass", "hair", 14], ["tallgrass", "hair", 15], ["shotgun", "shirt", 16],
+  ["custom", "shirt", 17], ["idaura", "aura", 0],
+].map((r, i) => ({ id: r[0], slot: r[1], bit: i, lv: r[2] || 16, ending: r[2] ? null : "secret" }));
+export const ITEMS = CD && Array.isArray(CD.ITEMS) ? CD.ITEMS : FALLBACK_ITEMS;
+export const itemById = (id) => (CD && CD.itemById ? CD.itemById(id) : ITEMS.find((x) => x.id === id) || null);
+function ownedOf(p) {
+  if (CD && CD.ownedIds) { try { return CD.ownedIds(p); } catch (e) { /* fall through */ } }
+  const s = new Set();
+  for (const it of ITEMS) if (it.ending ? p.hasEnding(it.lv, it.ending) : p.isBeaten(it.lv)) s.add(it.id);
+  return s;
+}
+// release gating (ARENA.md A1): on platyfy.com a button whose flag is false is not shown at all; elsewhere both are
+export const INV_LIVE_RELEASED = true, ARENA_LIVE_RELEASED = true;
+const ON_LIVE = typeof location !== "undefined" && /platyfy.com$/.test(location.hostname);
+const INV_RELEASED = ON_LIVE ? INV_LIVE_RELEASED : true, ARENA_RELEASED = ON_LIVE ? ARENA_LIVE_RELEASED : true;
 
 export const LEVEL_COUNT = 17;
 // Levels go live on platyfy one at a time as each is finished; everywhere else (local testing) all are open.
@@ -157,7 +181,112 @@ export function createProgress(store) {
     },
     armory,
   };
-  return {
+  // ---------------------------------------------------------------- INVENTORY / COSMETICS / ARENA (ARENA.md A1 / A2)
+  const C = () => d().cos;
+  const stamp = (t) => Math.max(Date.now(), (t || 0) + 1);
+  let ownKey = "", ownSet = new Set();
+  let self = null; // the API object below (ownedOf reads its isBeaten / hasEnding)
+  function owned() {
+    const doc = d(), k = doc.p.bt + "|" + (doc.fl["16.end_secret"] ? 1 : 0) + "|" + (doc.fl["17.end_won1"] ? 1 : 0) + "|" + (doc.fl["17.end_lost1"] ? 1 : 0);
+    if (k !== ownKey) { ownKey = k; ownSet = ownedOf(self); }
+    return ownSet;
+  }
+  const bitOf = (id) => { const it = itemById(id); return it && it.bit >= 0 && it.bit < 31 ? it.bit : -1; };
+  const inv = {
+    get released() { return INV_RELEASED; },
+    isOpen() { return INV_RELEASED && self.isBeaten(1); },
+    owned() { return new Set(owned()); },
+    owns(id) { return owned().has(id); },
+    isNew(id) { const b = bitOf(id); return b >= 0 && owned().has(id) && !(C().seen & (1 << b)); },
+    seen(id) {
+      const b = bitOf(id);
+      if (b < 0 || C().seen & (1 << b)) return;
+      S.update((doc) => { doc.cos.seen = (doc.cos.seen | (1 << b)) & 0x7fffffff; }, { durable: false, cloud: "soon" });
+    },
+    seenAll() {
+      let m = 0;
+      for (const id of owned()) { const b = bitOf(id); if (b >= 0) m |= 1 << b; }
+      if ((C().seen & m) === m) return;
+      S.update((doc) => { doc.cos.seen = (doc.cos.seen | m) & 0x7fffffff; }, { durable: false, cloud: "soon" });
+    },
+    anyNew() { for (const id of owned()) if (inv.isNew(id)) return true; return false; },
+    // cos.ui bits: 1 inventory opened, 2 arena opened, 4 arena tips done, 8 build tips done
+    uiBit(bit) { return !!(C().ui & bit); },
+    setUiBit(bit) { if (C().ui & bit) return; S.update((doc) => { doc.cos.ui = (doc.cos.ui | bit) & 255; }, { durable: false, cloud: "soon" }); },
+  };
+  const arena = {
+    get released() { return ARENA_RELEASED; },
+    isOpen() { return ARENA_RELEASED && self.isBeaten(2); },
+    get seconds() { return C().at; },
+    // +n arena seconds (A8.8): non-durable every 30 s, durable on leaving
+    addSeconds(n, o) {
+      n = Math.max(0, Math.floor(n || 0));
+      if (!n) return;
+      S.update((doc) => { doc.cos.at = Math.min(1e9, doc.cos.at + n); }, { durable: !!(o && o.durable), cloud: "soon" });
+    },
+    get firstDone() { return !!(C().ui & 4); },
+    setFirstDone() { inv.setUiBit(4); },
+  };
+  const cosApi = {
+    get() { return C(); },
+    SLOTS: COS_SLOTS,
+    // THE arena id (A12): 12 hex, made once with crypto.getRandomValues, saved and synced; used only in the arena
+    get pid() {
+      if (C().pid) return C().pid;
+      const b = new Uint8Array(6);
+      try { crypto.getRandomValues(b); } catch (e) { for (let i = 0; i < 6; i++) b[i] = (Math.random() * 256) | 0; }
+      let h = ""; for (const x of b) h += (x < 16 ? "0" : "") + x.toString(16);
+      S.update((doc) => { if (!doc.cos.pid) doc.cos.pid = h; }, { durable: true, cloud: "soon" });
+      return C().pid || h;
+    },
+    // equip (id "" = take off). Refused for an unknown slot, an item not owned or in another slot. Durable.
+    setEq(slot, id) {
+      id = id || "";
+      if (COS_SLOTS.indexOf(slot) < 0) return false;
+      if (id) { const it = itemById(id); if (!it || it.slot !== slot || !owned().has(id)) return false; }
+      if (C().eq[slot] === id) return true;
+      S.update((doc) => { doc.cos.eq[slot] = id; doc.cos.eqT = stamp(doc.cos.eqT); }, { durable: true, cloud: "soon" });
+      return true;
+    },
+    // the custom shirt: tx must pass checkShirt (A9); txc 0..5. Durable. -> { ok, reason }
+    setText(tx, txc) {
+      const r = checkShirtText(tx);
+      if (!r.ok) return r;
+      const c = Math.max(0, Math.min(5, txc | 0));
+      if (C().tx === r.text && C().txc === c) return { ok: true, text: r.text };
+      S.update((doc) => { doc.cos.tx = r.text; doc.cos.txc = c; doc.cos.txT = stamp(doc.cos.txT); }, { durable: true, cloud: "soon" });
+      return { ok: true, text: r.text };
+    },
+    setMoves(mv) {
+      const list = (Array.isArray(mv) ? mv : []).filter((x) => typeof x === "string" && /^[a-z]{2,12}$/.test(x)).slice(0, 4);
+      if (JSON.stringify(list) === JSON.stringify(C().mv)) return;
+      S.update((doc) => { doc.cos.mv = list; doc.cos.mvT = stamp(doc.cos.mvT); }, { durable: true, cloud: "soon" });
+    },
+    mute(pid, on) { setList("mute", pid, on); },
+    block(pid, on) { setList("blk", pid, on); },
+    isMuted(pid) { return C().mute.indexOf(pid) >= 0; },
+    isBlocked(pid) { return C().blk.indexOf(pid) >= 0; },
+    // settings bits: 1 jumpscares ON (default), 2 hide bad words on shirts, 4 chat OFF, 8 reduce flashes. Durable.
+    setting(bit) { return !!(C().set & bit); },
+    setSetting(bit, on) {
+      bit &= 255;
+      const want = on ? (C().set | bit) : (C().set & ~bit);
+      if (want === C().set) return;
+      S.update((doc) => { doc.cos.set = on ? (doc.cos.set | bit) & 255 : doc.cos.set & ~bit & 255; doc.cos.setT = stamp(doc.cos.setT); }, { durable: true, cloud: "soon" });
+    },
+  };
+  function setList(k, pid, on) {
+    if (typeof pid !== "string" || !/^[0-9a-f]{12}$/.test(pid)) return;
+    const has = C()[k].indexOf(pid) >= 0;
+    if (!!on === has) return;
+    S.update((doc) => {
+      const L = doc.cos[k].filter((x) => x !== pid);
+      if (on) L.push(pid);
+      doc.cos[k] = L.slice(-100);
+    }, { durable: true, cloud: "soon" });
+  }
+  self = {
+    inv, arena, cos: cosApi,
     mg: mgApi,
     store: S,
     get unlocked() { return effUnlocked(); },
@@ -187,6 +316,7 @@ export function createProgress(store) {
         doc.p = { un: 1, bt: "", best: [], l4w: 0, l4hw: 0, l4c: 0, l4hc: 0 };
         doc.fl = {}; doc.cur = null; doc.curT = Date.now();
         doc.mg = blankMg(); // minigames and the armory reset too
+        doc.cos = resetCos(doc.cos); // the inventory / arena reset too, but NOT mute, block, settings or the arena id
       }, { durable: true, cloud: "now" });
     },
     // ---- personal bests (ms, 0 = none) ----
@@ -249,4 +379,5 @@ export function createProgress(store) {
     },
     clearCurrent() { if (!d().cur) return; S.update((doc) => { doc.cur = null; doc.curT = Date.now(); }, { cloud: "soon" }); },
   };
+  return self;
 }

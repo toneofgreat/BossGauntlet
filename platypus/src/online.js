@@ -279,7 +279,20 @@ export function createOnline(cfg) {
     return { ok: false, reason: r.reason || "network", queued: !!r.queued };
   }
 
+  // ARENA.md A12: the platyfy-online key-value store for the arena map (arena-map.js), lazily imported through the
+  // same PLATY_FALLBACK path; null when not configured or the import fails. Never rejects.
+  let storeP = null;
+  function kvStore() {
+    if (!fallback) return Promise.resolve(null);
+    if (!storeP) {
+      storeP = import(new URL(fallback, import.meta.url).href)
+        .then((m) => (m && typeof m.kvGet === "function" && typeof m.kvPut === "function" ? { kvGet: m.kvGet, kvPut: m.kvPut } : null))
+        .catch(() => { storeP = null; return null; });
+    }
+    return storeP;
+  }
   const api = {
+    store: kvStore,
     // false until the server has answered the probe (and for good after a 404): the game is then exactly offline
     get enabled() { return isOn(); },
     get name() { return localName; },

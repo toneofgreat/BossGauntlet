@@ -2744,9 +2744,11 @@ export function createFx(THREE) {
 	}
 
 	// bubbles(x, y, z, n, surfaceY): rise wobbling and pop exactly at the surface (with a tiny ring for some).
-	// Without surfaceY they rise for a couple of seconds and pop.
-	function bubbles(x, y, z, n = 6, surfaceY) {
+	// Without surfaceY they rise for a couple of seconds and pop. Optional colorHex tints them (default pale blue-white).
+	function bubbles(x, y, z, n = 6, surfaceY, colorHex) {
 		const cnt = clampN(n, 6, 1, 40);
+		let tR = 0.82, tG = 0.95, tB = 1.0, tA = 0.35;
+		if (typeof colorHex === "number" && colorHex === colorHex) { hexRGB(colorHex, 0xd1f2ff); tR = cR; tG = cG; tB = cB; tA = 0.6; }
 		const hasSurf = typeof surfaceY === "number" && surfaceY === surfaceY;
 		for (let i = 0; i < cnt; i++) {
 			const a = Math.random() * Math.PI * 2;
@@ -2774,7 +2776,7 @@ export function createFx(THREE) {
 			} else {
 				life = rnd(1.4, 2.4);
 			}
-			xs(bx, by, bz, vx, vy, vz, life, size * 0.8, size * 1.15, rise, k, 0.82, 0.95, 1.0, 0.35, X_BUBBLE, 0, 0, 0.9,
+			xs(bx, by, bz, vx, vy, vz, life, size * 0.8, size * 1.15, rise, k, tR, tG, tB, tA, X_BUBBLE, 0, 0, 0.9,
 				NEVER, rnd(0.012, 0.035), rnd(5, 9), delay);
 		}
 	}

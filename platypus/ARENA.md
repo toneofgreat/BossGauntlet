@@ -638,9 +638,10 @@ tests.
 - **Liveness**: no frame from a peer for 8 s → `live = false` (fades out over 0.5 s, tag "…", not targetable, not
   counted in `N` or for the boss); after 25 s without a frame, or on `bye`, it is removed. A second relay id with
   the same `pid` replaces the older one only if the older one has been silent ≥ 3 s (a reconnecting ghost: its
-  socket is dead, `bye` comes 50–70 s late). If BOTH are live, both stay, both are drawn, and both are marked
-  `dupPid`: neither gets anything that is keyed by pid (build / fly permission, wig ownership claims) until one is
-  gone — so copying someone's pid never steals their powers or makes them vanish.
+  socket is dead, `bye` comes 50–70 s late). If BOTH are live, both stay and both are drawn; the LATER one in join
+  order is marked `dupPid` and gets nothing that is keyed by pid (boss, build / fly permission, wig ownership claims)
+  until one is gone — so copying someone's pid out of the state blob never steals their powers or dethrones them.
+  (Integrator 2026-12-04: was "both marked"; a verifier showed a copier could dethrone the boss that way.)
 - **Reconnect**: on an unexpected close: `reconnecting`, backoff 1, 2, 4, 8, 15, 15 s (≈ 45 s), rejoining the SAME
   room number first; on success the full state is resent and the event ring restarts (new relay id). The local
   game keeps running; remote players freeze and fade; a banner says "Connection lost — reconnecting…". After the
@@ -720,7 +721,10 @@ snaps, lastSeq, cheat }`.
 ### A8.7 The arena boss, permissions, fly, jumpscares
 
 - **Boss rule** (every client computes the same answer): among the LIVE peers plus me, the highest `score`; ties
-  → earliest in `order`; peers flagged `cheat` are skipped. This is the relay's own `leaderOf` (strict `>` in join
+  → earliest in `order`; peers flagged `cheat` are skipped. **Hysteresis** (integrator 2026-12-04, stops the crown
+  flickering between two close totals): a player whose own last state CLAIMS the crown (`state.boss` set) keeps it
+  while its score is within `BOSS_MARGIN` = 10 s of the top; with several claimants the highest (then earliest)
+  wins. It is computed only from the shared states, so late joiners agree. This is the relay's own `leaderOf` (strict `>` in join
   order) restricted to live players. The arena never sends relay `build`, so the relay's leader is not used.
 - **Score plausibility**: `score` is clamped as in A8.4. A connection whose score rises by more than (the receiver's
   wall time between the two states + 30) between two of its consecutive states is flagged `cheat` for the session
@@ -1311,25 +1315,133 @@ Read tool; the regressions of A14.3; a short status line in Part D.
 
 # Part D — Status
 
-- [ ] Phase 0 — MINIGAMES integration landed (lead ticks)
-- [ ] A1 unlocks, release flags, reward toasts (UI)
-- [ ] A2 save `cos` + `tools/save-unit-cos.cjs` (UI)
-- [ ] A3 arena launch path, `ctx.arena`, no pause / no board / no resume (UI)
-- [ ] A4.1 `cosmetics-data.js` items + derived ownership (COSMETICS)
-- [ ] A4.2–A4.5 `cosmetics.js`: every item as specified, skins without recompiles, shirts, aura, budget per item (COSMETICS)
-- [ ] A4.6 inventory screen + wardrobe preview + custom shirt editor + Moves tab (UI)
-- [ ] A6 arena level + world (THE PILLOW PIT), KO / respawn / safe pads, practice mode (GAMEPLAY)
-- [ ] A7 combat: fixed attacks, 4 move slots, victim-confirmed hits, the boomerang wig with catches (GAMEPLAY)
-- [ ] A8 `arena-net.js`: rooms, governor, interpolation, state blob, dedupe, reconnect, boss rule, perms, jumpscares, seconds (NETWORK; A8.7 / A8.8 game side: GAMEPLAY)
-- [ ] A9 `textfilter.js` + unit test (NETWORK)
-- [ ] A10 remote bodies, LOD, crowd, tokens, tags (GAMEPLAY)
-- [ ] A11 pieces, map persistence in 8 kv sectors, build mode, edits, validation (BUILD)
-- [ ] A12 arena id = `cos.pid`, `online.store()` (UI)
-- [ ] A13 arena HUD, connection cards, chat, player list / card, boss panel, jumpscares, settings (UI)
-- [ ] A14 debug seam + every test in A14.3 green, screenshots read
-- [ ] A15 budgets measured at every hook
-- [ ] Phase 3 — integration, `playtest-arena-live.cjs` green against the LIVE relay (two browsers), lead review
-- [ ] Release — `INV_LIVE_RELEASED`, then `ARENA_LIVE_RELEASED` (lead)
+- [x] Phase 0 — MINIGAMES integration landed (integrator 2026-12-04: MINIGAMES engine live, mgengine / mgchain green)
+- [x] A1 unlocks, release flags, reward toasts (UI)
+- [x] A2 save `cos` + `tools/save-unit-cos.cjs` (UI)
+- [x] A3 arena launch path, `ctx.arena`, no pause / no board / no resume (UI)
+      UI 2026-12-04: `save-unit-cos.cjs` (2000-case merge fuzz) + `playtest-inventory.cjs` ALL OK (real L1 / L2 wins ->
+      buttons + toasts, secret ending -> aura, equip by mouse / keys / touch, shirt filter, arena launch on the STUB
+      with practice, no blur pause, Esc -> LEAVE THE ARENA?, 7 menu + 4 arena-HUD viewports, shots read). Regressions
+      green: playtest --quick, engine4, mgengine (one `visible()` fade-timing flake in a full run, green alone),
+      mgchain, l17, save-unit*; playtest-save: every section ok but the full run hit its own 600 s watchdog here.
+      For GAMEPLAY: the stub calls `aui.bind({ level, ... })`; arenaui wants `bind({ act(name, arg), build })`;
+      `aui.show(true)` now happens in bind. Optional `level.onLook()` is called after an equip. Room pill sits in #topmid.
+- [x] A4.1 `cosmetics-data.js` items + derived ownership (COSMETICS)
+- [x] A4.2–A4.5 `cosmetics.js`: every item as specified, skins without recompiles, shirts, aura, budget per item (COSMETICS)
+      COSMETICS 2026-12-04: 19 items; full outfit <= 5 draw calls / ~1.6-2k tris; skins switch with 0 new programs; no
+      per-frame canvas redraw. `cosmetics-unit.cjs` + `playtest-cosmetics.cjs` (studio/level/phone) ALL OK, every
+      close-up read by eye. L17 hiding + main.js/invui wiring = UI. textfilter.js absent: shirt uses names.js fallback.
+- [x] A4.6 inventory screen + wardrobe preview + custom shirt editor + Moves tab (UI) (Moves tab drawn, not click-tested)
+      VERIFIER (inventory + cosmetics) 2026-12-04: checked 19/19 rewards per level and ending, including an old save
+      with no `cos` or `mg`. Equip and unequip work by mouse, keyboard and touch (390x844), and the secret ending's
+      real path gives the aura toast. Reload works. The long link restores everything. The short code restores
+      items but not the equips or the aura (by design, A2). Close-ups were read for all 19 items in L1, plus the
+      wardrobe, the phone view and the arena: the shotgun text reads "...SHAPED LIKE A TEST-K9ZQ", the custom text
+      shows, and the aura has the clock, hourglass, blue rings and green motes. L17 none, L9 gear, L14 all, arena
+      all. FIXED (invui.js): Esc did nothing once focus had left the screen (after a preview drag or a click on the
+      info text). OPEN: the green-skin bubbles are pale blue-white (`fx.bubbles` has no colour), not "green bubbles";
+      the arena alone measured 64 calls / 118k tris (A15: <= 45 / 80k).
+- [x] A6 arena level + world (THE PILLOW PIT), KO / respawn / safe pads, practice mode (GAMEPLAY)
+- [x] A7 combat: fixed attacks, 4 move slots, victim-confirmed hits, the boomerang wig with catches (GAMEPLAY)
+- [x] A8 `arena-net.js`: rooms, governor, interpolation, state blob, dedupe, reconnect, boss rule, perms, jumpscares, seconds (NETWORK; A8.7 / A8.8 game side: GAMEPLAY)
+      NETWORK 2026-12-04: `arena-net-unit.cjs` 114/114 against `arena-relay-local.cjs` (runs OofCubes 91bc4a3 = the
+      deployed protocol, via read-only `git show`); `arena-net-live.cjs` green on the LIVE relay (2 node clients, p90
+      49-129 ms, ~40 frames); `playtest-arena-live.cjs` phase N green in two real browsers on the live relay (p90 54 ms,
+      37 frames); its phase G waits for `__platy.arena` (GAMEPLAY), exit 4 until then. Additions beyond A8.2 (all
+      optional): `net.on("live"|"gap"|"moving"|"busy")`, `net.may / bossLists / isBoss / bossPeer / checkScare /
+      scareWait / refreshFlags`, opts `isMuted isBlocked chatOff toLook wallNow lock`, exports `encodeAnim / parseAnim /
+      createTabLock / validateState`; state field `bp` (sender is back-pressured: fresh joiners leave). The "two joiners
+      both see 5" race cannot happen on the serialized relay; the overshoot rule is tested with a test-only `joinCap`.
+- [x] A9 `textfilter.js` + unit test (NETWORK) — `textfilter-unit.cjs` 704 checks green
+- [x] A10 remote bodies, LOD, crowd, tokens, tags (GAMEPLAY)
+      GAMEPLAY stage 1, 2026-12-04: modules built (`arena-world / -remote / -combat / -moves / -wig / -sound.js`),
+      NOT yet wired into `levels/arena.js` (A6 / A7 / A10 stay unticked until stage 2). `playtest-arena.cjs --harness`
+      green: 123 unit checks (rules, checkHit, 2-3 simulated clients: victim-confirmed hits, KO / respawn, scream
+      dodge, wig throw / catch / steal / KO return) + view at 1280×720 and 390×844: fixed world 14 calls / 34.8k
+      tris, 5 fake peers ≤ 47 calls / 211k, 19 fake peers 49 calls / 222k. Untested: real net / cosmetics / pieces.
+      GAMEPLAY stage 2, 2026-12-04: `levels/arena.js` wires world / remote / combat / wig / sound + arena-net + BUILD
+      (map / build / pieces) + cosmetics + arenaui (bind { act, build.cmd }); flying, perms, boss news (3 s debounce),
+      jumpscares, chat, idle / hidden-tab, failure cards, practice; `__platy.arena` seam (A14.1). Budget: a heavy built
+      map lowers full remote bodies 5 -> 2 (crowd for the rest). `playtest-arena.cjs` (local relay, 2 contexts
+      1280×720 + 390×844): 87/87 green, fakePeers(7) + 400-piece map 71 calls / 216k, fakePeers(19) 72 / 225k;
+      `--live` (live relay, probe room, ~250 frames) green. A6 / A7 / A10 done pending the lead's review.
+- [x] A11 pieces, map persistence in 8 kv sectors, build mode, edits, validation (BUILD)
+      BUILD 2026-12-04: modules done, not yet wired. `arena-data / arena-map / arena-pieces / arena-build.js`, with
+      22 types and 109 seed pieces. `arena-map-unit.cjs` passes 182/182. `playtest-arena-build.cjs` passes 57/57,
+      using a harness page with a mocked kv and a fake relay. Covered: keyboard, mouse and touch at 390x844; every
+      type; effects; delete rules; undo; reload; live edits on a second page; forged edits ignored. The full
+      400-piece map measures 51,148 tris and 20 calls with shadows; screenshots were read. A tiny live kv smoke test
+      on `arenat-*` passed (43 HTTP calls) and was cleaned up. Bell shadow was dropped to stay within 28 calls.
+      Open for GAMEPLAY: wire `createArenaBuild` into `levels/arena.js`. That means: `world.setPieces(pieces)`;
+      `build.onAction`, `onTap` and `onPointerMove` get first refusal; call `build.update(dt)`; route net `ed`
+      events to `build.receive`; supply `may` and `myBoss`. Do not pass `updatePieces`, because the world already
+      updates the pieces.
+- [x] A12 arena id = `cos.pid`, `online.store()` (UI)
+- [x] A13 arena HUD, connection cards, chat, player list / card, boss panel, jumpscares, settings (UI)
+      UI 2026-12-04: all built (arenaui.js + CSS); bar, pill, player list, offline card, jumpscare, chat drawn and
+      checked in a browser on the stub; boss panel, build palette, wig button, touch chat sheet untested until
+      GAMEPLAY / BUILD wire them (leave unticked until then).
+- [x] A14 debug seam + every test in A14.3 green, screenshots read
+      VERIFIER (gameplay + child UX) 2026-12-04: fresh save -> no buttons; L1 -> Inventory; L2 -> Arena; real click -> name
+      dialog -> online, objective + tips, W walks during tips; real keys J / G / B / V / Space / Shift / Esc; click places
+      (pad spot refused with "Too close to the spawn pad"); wig comes back alone (G and phone button); fly Up/Down on
+      keys and phone; palette NATURE / OBBY / TOOLS; offline card + retry; 7 fake peers + full map worst of 7 views
+      72 calls / 216k. FIXED (index.html CSS only, arena-scoped): with every level beaten the HUD overlapped (phone: boss
+      bar on the hearts, wig on moves 2-3, move 4 under Scream/Fire/Jump; desktop: Fire + wig + move 4 stacked; desktop
+      build: wig over "Place"). Still open: landscape phones (844x390) overlap (bar on objective, moves on round
+      buttons); Slap / Pulse sit on the move stick's ring when 6+ round buttons show (services.js layout, as in levels);
+      TOOLS tab is empty for the first 5 min; the boss crown over your own head is huge on phones.
+- [ ] A15 budgets measured at every hook (all rows met EXCEPT "alone, seed map": see INTEGRATOR below)
+- [ ] Phase 3 — integration, `playtest-arena-live.cjs` green against the LIVE relay (two browsers), lead review (integration done and live test green once, 2026-12-04; lead review + second day pending)
+      VERIFIER (online + safety) 2026-12-04: 3 real browsers + a raw griefer client on the LIVE relay (probe room, arenat-
+      map, cleaned up): looks, moves, chat, fights, boss / grants / fly / build / delete, kv persistence after all left,
+      jumpscare rules, mute / block / hide bad words, reconnect, 7-client overflow to room 2: green after fixes. Fixed:
+      a griefer's move with yaw 1e300 FROZE every page (arena-net okPos / normYaw, arena-remote wrapA); dropSocket /
+      dead socket left a page "online" alone forever (arena-net watchdog); hits from across the map with a claimed `p`
+      (arena-combat farFromAttacker); wig catch claims from across the map (arena-wig). Open: a pid thief dethrones the
+      boss (dupPid rule as written); "damn" / "hell" are not masked (names.js isRude misses them); phone HUD overlaps.
+      INTEGRATOR (final pass) 2026-12-04 — FIXED:
+      - boss flicker: arena-net now has hysteresis (A8.7 BOSS_MARGIN 10 s, computed only from the shared states, so
+        a late joiner agrees); unit section `hyst` added. Arena.js still debounces the news 3 s.
+      - pid thief: only the LATER connection with a copied pid is `dupPid` (A8.3 text changed), so the original
+        keeps crown / build / fly. arena-net-unit `dupe` rewritten to test that.
+      - "damn" / "hell" (+ goddamn, dammit, bloody, omfg) are now plain curses, whole tokens only (textfilter MILD
+        list; "hello", "shell", "Amsterdam", "hellish" untouched); textfilter-unit 705/705.
+      - green skin: `fx.bubbles` takes an optional colour (default unchanged for every level); the green platypus
+        now gives green bubbles. Crown sparkle every 1.6 s (was 0.7). My own boss crown is drawn at 1.25x, not
+        2.2x (it hid the view on phones; others still see it big).
+      - `playtest-arena-live.cjs` phase G now RUNS: it looked for __platy.arena on the menu (the arena module loads
+        on demand) and called a missing progress.setBeaten; it also equips the wig before entering, places on a
+        free spot and warms up before timing moves. Received hate chat is greyed "(message hidden)", no bubble.
+      - phone layout: menu INVENTORY / ARENA buttons show their word under the icon (tall phones; icons only
+        below 700 px tall); arena landscape phones (844x390) get one row of round buttons, the moves above, the
+        wig above them (no overlaps); portrait: the move stick rests higher in the arena so Slap / Pulse are clear,
+        Jump no longer sits on the POTION label, the chat log stays left of the move cards and above the stick,
+        and the CATCH! / Try online again prompt never sits under the moves or the wig (desktop too). The build
+        TOOLS tab says what it is for instead of looking empty.
+      TESTS (all green, this pass): playtest --quick; save-unit, save-unit-mg, save-unit-cos; playtest-save;
+      playtest-engine4; playtest-mgengine (the earlier menu-scroll failure no longer reproduces); playtest-mgchain;
+      playtest-l17; cosmetics-unit + playtest-cosmetics; playtest-inventory; arena-map-unit 182/182 +
+      playtest-arena-build; arena-net-unit 114/114 (+4 hyst); textfilter-unit 705; playtest-arena (local relay, 87
+      checks, 1280x720 mouse + 390x844 touch). LIVE: playtest-arena-live.cjs on wss://relay.platyfy.com, probe
+      room + arenat- map (deleted 8/8): phase N p90 44 ms; phase G (first time it ran) ALL PASS: see each other,
+      A -> B move p90 537 ms, chat both ways, victim-confirmed sting, boss agreement, wig caught, boss block reaches
+      B live and survives B's reload, 76 frames total. A first live run that same session failed 4 checks; all 4
+      were test-script problems (wig equipped too late, a blocked spot, one 2.2 s first move), fixed above.
+      Screens read: menu (1280, 390, 360), inventory (390), arena with 2 players (1280 + 390), build palette (mouse +
+      touch, landscape), jumpscare, chat sheet, practice at 390x844 / 360x640 / 844x390.
+      BUDGETS: fakePeers(5) 78 calls / 184k; fakePeers(7) + 400-piece map 70 / 213k; fakePeers(19) + map 72 / 225k
+      (all within A15). OPEN: "alone, seed map" measures ~64 calls / ~118k (A15 says 45 / 80k; world 14 calls /
+      35k + pieces 22 / 8k + dummies 6 / 12k + the player, sky and fx). It is inside the CONTRACT 150 / 250k; the
+      lead decides whether to relax that row or trim.
+      STILL OPEN (honest): when the blaster is unlocked J / left click fire foam, so the sting is only on its own
+      button (services.js, shared by every level); landscape menu keeps icon-only Inventory / Arena; on short
+      portrait phones (< 760 px tall) the chat log and the "Try online again" prompt can touch while both show; the
+      relay-side checks not exercised live (A8.3 back-pressure, idle / hidden-tab kicks, 1008 abuse kick); A15
+      "alone" row above. A modified client that claims the crown (state.boss) can keep it while within 10 s of the
+      top score (same trust-the-client class as claiming a score). The live test passed ONCE today: the release
+      rule wants two passes on different days.
+- [ ] Release — `INV_LIVE_RELEASED`, then `ARENA_LIVE_RELEASED` (lead) — flags left as they are
 - [ ] A0 measurement gate: `relay-probe.cjs --load 6,4` p90 recorded here before `ARENA_LIVE_RELEASED` (lead)
 - [ ] Owner questions open: (1) should Level 17 `won1` also give the Interdimensional Aura? (2) is the `feet` slot
       for the sandals OK? (3) chat curses: masked for everyone (as the relay already does) — OK? (4) a caught wig

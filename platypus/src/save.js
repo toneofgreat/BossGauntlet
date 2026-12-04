@@ -16,6 +16,12 @@
 //         bt OR per char, best by direction (MG_LOW), an/pl OR, arm.e / arm.s max (coins = e - s: two monotonic
 //         counters, so spent coins never come back in a merge), own OR, up per-digit max, run: the newer runT wins.
 //         The SAVE CODE does not carry it (a code typed offline restores the levels; the cloud backup or a link the rest).
+//   cos   the INVENTORY / COSMETICS / ARENA (ARENA.md A2): { eq:{hat,hair,shirt,skin,feet,aura,held}, eqT, tx, txc, txT,
+//         seen, ui, at, mv:[4], mvT, mute:[pid], blk:[pid], set, setT, pid }. OWNED items are derived from the levels
+//         beaten (cosmetics-data.js), never stored. eq+eqT / tx+txc+txT / mv+mvT / set+setT: the newer stamp wins as a
+//         pair; seen / ui OR; at max; mute / blk union (newest 100); pid: the smaller non-empty one. A reset keeps
+//         mute, blk, set and pid (safety settings and the arena id are not progress). Not in the SAVE CODE; a save
+//         LINK carries it but never its pid. tx is re-checked with textfilter.js checkShirt on every load.
 //
 // REDUNDANT, WRITE-THROUGH COPIES (every update writes all of them; every load reads all of them):
 //   1. localStorage "platypus.save.v2"  and  "platypus.save.v2.bak"   envelope { v, sum: fnv1a32(JSON(d)), d }
@@ -58,6 +64,10 @@
 //   pure helpers (node unit tests): merge, normalize, encodeCode, decodeCode, fromLegacy, blank
 import { checkName } from "./names.js";
 import * as CFG from "./online-config.js";
+// ARENA.md A2 / A9: the custom shirt text is re-checked on every load with textfilter.js checkShirt (NETWORK owner).
+// Loaded without a static import so a build without that module still loads every save (then only control
+// characters are stripped and the text is cut to 40 until it is there).
+const TF = await import("./textfilter.js").catch(() => null);
 
 export const SAVE_V = 2;
 const LS_KEY = "platypus.save.v2", LS_BAK = "platypus.save.v2.bak";
@@ -91,7 +101,101 @@ const okName = (n) => { const c = checkName(n); return c.ok ? c.name : ""; };
 
 export function blank() {
   return { v: SAVE_V, ep: 0, rev: 0, t: 0, sec: "", sp: 0, secT: 0, name: "", nameT: 0, tok: "", rid: "", rname: "", o: "", pcl: "", os: [],
-    p: { un: 1, bt: "", best: [], l4w: 0, l4hw: 0, l4c: 0, l4hc: 0 }, fl: {}, cur: null, curT: 0, mg: blankMg() };
+    p: { un: 1, bt: "", best: [], l4w: 0, l4hw: 0, l4c: 0, l4hc: 0 }, fl: {}, cur: null, curT: 0, mg: blankMg(), cos: blankCos() };
+}
+// ---------------------------------------------------------------- inventory / cosmetics / arena (ARENA.md A2)
+export const COS_SLOTS = ["hat", "hair", "shirt", "skin", "feet", "aura", "held"];
+export const COS_SET_DEFAULT = 1; // bit 1 = jumpscares ON
+export function blankCos() {
+  return { eq: { hat: "", hair: "", shirt: "", skin: "", feet: "", aura: "", held: "" }, eqT: 0, tx: "", txc: 0, txT: 0,
+    seen: 0, ui: 0, at: 0, mv: [], mvT: 0, mute: [], blk: [], set: COS_SET_DEFAULT, setT: 0, pid: "" };
+}
+const COS_ID = /^[a-z]{2,12}$/;
+const PID_RE = /^[0-9a-f]{12}$/;
+export function checkShirtText(raw) {
+  if (TF && typeof TF.checkShirt === "function") { try { return TF.checkShirt(raw); } catch (e) { return { ok: false, reason: "hate" }; } }
+  const t = String(raw == null ? "" : raw).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!t) return { ok: false, reason: "empty" };
+  if (t.length > 40) return { ok: false, reason: "long" };
+  return { ok: true, text: t };
+}
+const pidList = (v) => {
+  const out = [];
+  if (Array.isArray(v)) for (const x of v) if (typeof x === "string" && PID_RE.test(x) && out.indexOf(x) < 0) out.push(x);
+  return out.slice(-100);
+};
+export function normalizeCos(o) {
+  const c = blankCos();
+  if (!o || typeof o !== "object") return c;
+  const eq = o.eq && typeof o.eq === "object" ? o.eq : {};
+  // unknown ids are KEPT (a rollback or a future item never loses an equip); cosmetics-data cleanEquip ignores them
+  for (const k of COS_SLOTS) c.eq[k] = typeof eq[k] === "string" && COS_ID.test(eq[k]) ? eq[k] : "";
+  c.eqT = pos(o.eqT);
+  if (typeof o.tx === "string" && o.tx) { const r = checkShirtText(o.tx.slice(0, 60)); c.tx = r.ok ? r.text : ""; }
+  c.txc = intIn(o.txc, 0, 5); c.txT = pos(o.txT);
+  c.seen = intIn(o.seen, 0, 0x7fffffff); c.ui = intIn(o.ui, 0, 255);
+  c.at = intIn(o.at, 0, 1e9);
+  c.mv = Array.isArray(o.mv) ? o.mv.filter((x) => typeof x === "string" && COS_ID.test(x)).slice(0, 4) : [];
+  c.mvT = pos(o.mvT);
+  c.mute = pidList(o.mute); c.blk = pidList(o.blk);
+  c.set = isNum(o.set) ? intIn(o.set, 0, 255) : COS_SET_DEFAULT; c.setT = pos(o.setT);
+  c.pid = typeof o.pid === "string" && PID_RE.test(o.pid) ? o.pid : "";
+  return c;
+}
+// mute / blk are SETS: a merge is their union in canonical (sorted) order, so it is idempotent, commutative and
+// associative. Beyond 100 the ones added most recently in either list are kept (a pid ranks by its distance from the
+// end of the list that holds it most recently: mute() appends), ties by the pid itself.
+function mergePids(a, b) {
+  const rank = new Map();
+  for (const L of [a || [], b || []]) for (let i = 0; i < L.length; i++) {
+    const d = L.length - 1 - i, x = L[i];
+    if (!rank.has(x) || d < rank.get(x)) rank.set(x, d);
+  }
+  let all = Array.from(rank.keys());
+  if (all.length > 100) all = all.sort((x, y) => rank.get(x) - rank.get(y) || (x < y ? -1 : x > y ? 1 : 0)).slice(0, 100);
+  return all.sort();
+}
+// the newer stamp wins as a pair; an exact tie is broken by the content, so merge(a, b) == merge(b, a)
+function newer(a, b, tKey, pick) {
+  if (a[tKey] !== b[tKey]) return a[tKey] > b[tKey] ? a : b;
+  return JSON.stringify(pick(a)) >= JSON.stringify(pick(b)) ? a : b;
+}
+export function mergePid(a, b) { return a && b ? (a < b ? a : b) : a || b || ""; }
+export function mergeCos(a, b) {
+  a = a || blankCos(); b = b || blankCos();
+  const c = blankCos();
+  const e = newer(a, b, "eqT", (x) => x.eq);
+  for (const k of COS_SLOTS) c.eq[k] = e.eq[k] || "";
+  c.eqT = e.eqT;
+  const t = newer(a, b, "txT", (x) => [x.tx, x.txc]);
+  c.tx = t.tx; c.txc = t.txc; c.txT = t.txT;
+  c.seen = (a.seen | b.seen) & 0x7fffffff; c.ui = (a.ui | b.ui) & 255;
+  c.at = Math.max(a.at, b.at);
+  const m = newer(a, b, "mvT", (x) => x.mv);
+  c.mv = m.mv.slice(0, 4); c.mvT = m.mvT;
+  c.mute = mergePids(a.mute, b.mute); c.blk = mergePids(a.blk, b.blk);
+  const s = newer(a, b, "setT", (x) => x.set);
+  c.set = s.set; c.setT = s.setT;
+  c.pid = mergePid(a.pid, b.pid);
+  return c;
+}
+// the cookie's slim copy: only the fields that differ from a blank cos (normalizeCos reads the rest back as the
+// defaults), mute / blk cut to the newest 20; null when nothing is set
+export function slimCos(c) {
+  const b = blankCos(), o = {};
+  let any = false;
+  for (const k in b) {
+    if (k === "eq") { const e = {}; let has = false; for (const s of COS_SLOTS) if (c.eq[s]) { e[s] = c.eq[s]; has = true; } if (has) { o.eq = e; any = true; } continue; }
+    const v = k === "mute" || k === "blk" ? c[k].slice(-20) : c[k];
+    if (JSON.stringify(v) !== JSON.stringify(b[k])) { o[k] = v; any = true; }
+  }
+  return any ? o : null;
+}
+// a progress reset: everything goes except the safety settings and the arena id (ARENA.md A2)
+export function resetCos(c) {
+  const n = blankCos();
+  if (c) { n.mute = c.mute.slice(); n.blk = c.blk.slice(); n.set = c.set; n.setT = c.setT; n.pid = c.pid; }
+  return n;
 }
 // ---------------------------------------------------------------- minigames + the persistent armory (MINIGAMES.md A3)
 export const MG_COUNT = 10;
@@ -162,14 +266,18 @@ export function normalize(o) {
   if (o.cur && typeof o.cur === "object" && pos(o.cur.lv) && typeof o.cur.at === "string" && /^[a-z0-9_]{1,24}$/i.test(o.cur.at)) d.cur = { lv: pos(o.cur.lv), at: o.cur.at, t: pos(o.cur.t) };
   d.curT = pos(o.curT);
   d.mg = normalizeMg(o.mg);
+  d.cos = normalizeCos(o.cos);
   return d;
 }
 export const beatenAt = (d, i) => d.p.bt.charAt(i) === "1";
 export function setBeaten(d, i) { let s = d.p.bt; while (s.length <= i) s += "0"; d.p.bt = s.slice(0, i) + "1" + s.slice(i + 1); }
 export function highestBeaten(d) { const i = d.p.bt.lastIndexOf("1"); return i + 1; }
-function hasContent(d) { return !!(d.name || d.p.bt.indexOf("1") >= 0 || d.p.un > 1 || d.p.l4w || d.cur || (d.mg && (d.mg.bt.indexOf("1") >= 0 || d.mg.arm.e > 0))); }
+function hasContent(d) {
+  return !!(d.name || d.p.bt.indexOf("1") >= 0 || d.p.un > 1 || d.p.l4w || d.cur || (d.mg && (d.mg.bt.indexOf("1") >= 0 || d.mg.arm.e > 0)) ||
+    (d.cos && (d.cos.at > 0 || COS_SLOTS.some((k) => !!d.cos.eq[k]))));
+}
 // what the cloud cares about (no stamps) - for "did anything change"
-function content(d) { return JSON.stringify([d.ep, d.sec, d.sp, d.name, d.tok, d.o, d.os, d.pcl, d.rname, d.p, d.fl, d.cur && d.cur.lv, d.cur && d.cur.at, d.mg]); }
+function content(d) { return JSON.stringify([d.ep, d.sec, d.sp, d.name, d.tok, d.o, d.os, d.pcl, d.rname, d.p, d.fl, d.cur && d.cur.lv, d.cur && d.cur.at, d.mg, d.cos]); }
 
 // MERGE: a = this device (its own secret and identity win), b = another copy. Never lowers any progress field;
 // merge(a, merge(a, b)) == merge(a, b).
@@ -180,6 +288,13 @@ export function merge(a, b) {
     // a reset: the newer epoch's progress wins whole; identity is not progress, keep the device's own
     const w = a.ep > b.ep ? a : b, l = w === a ? b : a;
     const out = JSON.parse(JSON.stringify(w));
+    // ARENA.md A2: the reset takes cos with it, but the safety settings (mute / block / settings) and the arena id
+    // of BOTH sides survive
+    const ca = a.cos || blankCos(), cb = b.cos || blankCos(), wc = out.cos || blankCos();
+    wc.mute = mergePids(ca.mute, cb.mute); wc.blk = mergePids(ca.blk, cb.blk);
+    const st = newer(ca, cb, "setT", (x) => x.set); wc.set = st.set; wc.setT = st.setT;
+    wc.pid = mergePid(ca.pid, cb.pid);
+    out.cos = wc;
     mergeIdent(out, a, b);
     out.rev = Math.max(a.rev, b.rev); out.t = Math.max(a.t, b.t);
     return out;
@@ -198,6 +313,7 @@ export function merge(a, b) {
   // the current level: the newer stamp wins (a clear is a stamp too)
   if (b.curT > a.curT) { d.cur = b.cur ? { ...b.cur } : null; d.curT = b.curT; } else { d.cur = a.cur ? { ...a.cur } : null; d.curT = a.curT; }
   d.mg = mergeMg(a.mg, b.mg);
+  d.cos = mergeCos(a.cos, b.cos);
   mergeIdent(d, a, b);
   return d;
 }
@@ -447,6 +563,7 @@ export function createSaveStore(opts) {
     let c = cookieSet(CK_DOC, b64e(JSON.stringify(envelope(cdoc))));
     if (!c) { // too big for a cookie: drop the bests and flags from the cookie copy only
       const slim = cdoc; slim.p.best = []; slim.fl = {}; if (slim.mg) slim.mg.best = []; // the armory (mg.arm) stays
+      if (slim.cos) { const sc = slimCos(slim.cos); if (sc) slim.cos = sc; else delete slim.cos; } // cos stays (A2), compact
       c = cookieSet(CK_DOC, b64e(JSON.stringify(envelope(slim))));
     }
     if (!doc.sp) cookieSet(CK_CODE, codeOf(doc)); // a provisional code never poses as the real one
@@ -678,6 +795,7 @@ export function createSaveStore(opts) {
       // CLOUD RECORD of the secret (step 2, or the next cloud sync), which only the player's own devices write.
       const adopted = JSON.parse(JSON.stringify(long));
       adopted.o = ""; adopted.pcl = ""; adopted.os = []; adopted.tok = ""; adopted.rid = ""; adopted.rname = "";
+      if (adopted.cos) adopted.cos.pid = ""; // the arena id is this player's own, never taken from a link (A12)
       adopted.sp = 0; adopted.secT = Date.now();
       adopted.ep = mine.ep = Math.max(mine.ep, long.ep);
       next = merge(adopted, mine);

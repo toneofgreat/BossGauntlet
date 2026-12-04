@@ -7,7 +7,7 @@ import { createAudio } from "./audio.js";
 import { createFx } from "./fx.js";
 import { createUI } from "./ui.js";
 import { createCinema } from "./cinema.js";
-import { createProgress, LEVEL_COUNT } from "./progress.js";
+import { createProgress, LEVEL_COUNT, ITEMS as PITEMS } from "./progress.js";
 import { extendUI } from "./hud.js";
 import { createServices } from "./services.js";
 import { createMusic } from "./music.js";
@@ -17,6 +17,13 @@ import { checkName, nameHint, randomName } from "./names.js";
 import { extendMenu } from "./ui.js";
 import { createSaveStore } from "./save.js";
 import { installSaveUI } from "./saveui.js";
+import { installInvUI } from "./invui.js";
+import { installArenaUI } from "./arenaui.js";
+// ARENA.md (the INVENTORY, the COSMETICS and the ARENA): the other owners' modules are loaded without static imports,
+// so a build without one of them still boots exactly as before (the inventory / arena then stay plain or hidden)
+const [CD, AM, TF, AC, COSM] = await Promise.all([
+  import("./cosmetics-data.js"), import("./arena-moves.js"), import("./textfilter.js"), import("./arena-config.js"), import("./cosmetics.js"),
+].map((p) => p.catch(() => null)));
 
 const LOADERS = [
   () => import("./levels/level1.js"),
@@ -59,7 +66,11 @@ let mgUseStubs = false;
 const mgLoad = (m) => (mgUseStubs
   ? import("./minigames/mgstub.js").then((S) => { const meta = { n: m, title: "TEST MINIGAME " + m, kicker: "MINIGAME " + m, board: MG_STUB_BOARD[m - 1] }; return { meta, createLevel: (c) => S.createMgStub(c, meta) }; })
   : MG_LOADERS[m - 1]());
-const isMg = (id) => id > MG_BASE;
+// bounded (ARENA.md A3): the arena's id 200 is NOT a minigame (no pause on blur, no minigame board / leave text)
+const isMg = (id) => id > MG_BASE && id <= MG_BASE + MG_COUNT;
+// THE ARENA (ARENA.md A3): one more launch id; every launch / isMg branch tests isArena(id) FIRST
+const ARENA_ID = 200, isArena = (id) => id === ARENA_ID;
+const ARENA_LOADER = () => import("./levels/arena.js");
 
 const TAU = Math.PI * 2;
 const wrap = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
@@ -78,6 +89,18 @@ const runTimer = createRunTimer();
 let menuClick = null; // the UI click sound, once the audio exists
 const ui = extendMenu(extendUI(createUI()), { progress, online, checkName, nameHint, randomName, formatMs, click() { if (menuClick) menuClick(); } });
 const sui = installSaveUI(ui, { save, progress, online, click() { if (menuClick) menuClick(); } });
+// the inventory (invui.js) and the arena screens (arenaui.js); boot() fills the hooks (wardrobe, dressing, arena)
+const hooks = { cos: null, open: null, equip: null, turn: null, arena: null, nameOf: null };
+const inv = installInvUI(ui, {
+  // without cosmetics-data.js the inventory still lists what you earned (plain names, no hints)
+  progress, data: CD || { ITEMS: PITEMS.map((x) => Object.assign({ name: x.id, hint: "", desc: "" }, x)), itemById: (id) => PITEMS.find((x) => x.id === id) || null }, moves: AM, tf: TF, getCos: () => (hooks.cos ? hooks.cos() : null), name: () => online.name || "",
+  arenaOn: () => !AC || AC.ARENA_ON !== false, click() { if (menuClick) menuClick(); },
+  onOpen(open, where) { if (hooks.open) hooks.open(open, where); }, onEquip(slot, id) { if (hooks.equip) hooks.equip(slot, id); },
+  onTurn(dx) { if (hooks.turn) hooks.turn(dx); }, onArena() { if (hooks.arena) hooks.arena(); }, nameOf: (pid) => (hooks.nameOf ? hooks.nameOf(pid) : ""),
+});
+const aui = installArenaUI(ui, { progress, tf: TF, inv, click() { if (menuClick) menuClick(); }, touch: () => !!ui.touch });
+const showMenuInv = ui.showMenu;
+ui.showMenu = (p, o) => { showMenuInv(p, o); inv.refresh(); };
 const canvas = document.getElementById("scene");
 const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
 if (coarse) ui.enableTouch();
@@ -308,7 +331,9 @@ function boot() {
   const mgLevels = new Array(MG_COUNT).fill(null);
   const mgMods = new Array(MG_COUNT).fill(null);
   let mgScore = null; // the run's board value for M6-M10 (ctx.mg.setScore)
-  let pointerMode = null; // ctx.setPointerMode: "tap" | null
+  let pointerMode = null; // ctx.setPointerMode: "tap" | "build" | null
+  const bTap = { on: false, id: -1, x: 0, y: 0, t: 0, touch: false }; // "build": a press that may become a tap
+  let arenaLevel = null, arenaMod = null, arenaSecs0 = 0;
   const sharedPool = Object.create(null);
   let muted = false;
   let sinceEnter = 0;
@@ -423,7 +448,8 @@ function boot() {
     shared(key, make) { return key in sharedPool ? sharedPool[key] : (sharedPool[key] = make()); },
     clearTimers() { timerGen++; timers.length = 0; },
     // the level was beaten: save progress, fade out, back to the level select (which plays the unlock animation)
-    complete() { leave(true); },
+    // (the arena cannot be won: a no-op there)
+    complete() { if (isArena(activeN)) { console.warn("ctx.complete() in the arena does nothing (it cannot be won)"); return; } leave(true); },
     // leave without beating it
     quit() { leave(false); },
     // camera-relative bearing of a world point for ui.setPing: 0 = ahead of the camera, + = to the right, PI = behind
@@ -432,7 +458,8 @@ function boot() {
     // the speedrun clock (src/runtimer.js) and the online services (src/online.js); see LEVELS3.md A2 / A4
     runTimer, online,
     // options the level was started with: { hard } (Level 4 hard mode); minigames: { mg: m, cont: null | { wave } }
-    levelOpts: { hard: false, mg: 0, cont: null },
+    // the arena: { room, relay, mapNs, practice } (test overrides only, ARENA.md A8.1; all undefined in normal play)
+    levelOpts: { hard: false, mg: 0, cont: null, arena: null },
     input: {
       // is this action's key / button down right now ("jump", "interact", "primary", "secondary", "tailSlap", "hold", "trick1".."trick4")
       held: (name) => !!held[name],
@@ -460,7 +487,14 @@ function boot() {
     },
   };
   // "tap": every pointerdown on the canvas goes to active.onTap(x, y, pointerType) and nothing else (M9, M10)
-  ctx.setPointerMode = (m) => { pointerMode = m === "tap" ? "tap" : null; if (pointerMode) { stickId = -1; inp.sx = inp.sy = 0; homeStick(); } };
+  // "build" (ARENA.md A3, the arena's build mode): the stick, the orbit and the wheel work as normal, but a left click
+  // that moved < 6 px (mouse) or a touch right of the stick that lifts within 300 ms having moved < 12 px is
+  // active.onTap(x, y, kind) and NOT primary; the mouse cursor goes to active.onPointerMove(x, y)
+  ctx.setPointerMode = (m) => {
+    pointerMode = m === "tap" || m === "build" ? m : null;
+    bTap.on = false;
+    if (pointerMode === "tap") { stickId = -1; inp.sx = inp.sy = 0; homeStick(); }
+  };
   // the camera ray through a screen point (CSS px) meets the plane n.p = c -> out { x, y, z }; false when parallel / behind
   const sRay = { o: new THREE.Vector3(), n: new THREE.Vector3() };
   ctx.screenToPlane = (sx, sy, nx, ny, nz, c, out) => {
@@ -489,6 +523,160 @@ function boot() {
   ctx.health = svc.health; ctx.checkpoint = svc.checkpoint; ctx.vehicle = svc.vehicle; ctx.abilities = svc.abilities; ctx.gear = svc.gear; ctx.army = svc.army;
   // the cursor on the plane y = planeY -> out { x, y, z, ok } (ok false on touch / when it points at the sky)
   ctx.input.aim = (out, planeY) => svc.abilities.mouseGround(out, planeY === undefined ? player.y : planeY);
+
+  // ---- ARENA.md A3 / A4.2 / A4.6: the player's cosmetics, the wardrobe preview, ctx.arena (all inert unless the
+  // player wears something, opens the inventory or enters the arena) ----
+  let cosmetics = null;
+  if (COSM && COSM.createCosmetics) { try { cosmetics = COSM.createCosmetics(THREE, { fx }); } catch (e) { console.error(e); cosmetics = null; } }
+  hooks.cos = () => cosmetics;
+  const COS_EMPTY = CD && CD.EMPTY_LOOK ? CD.EMPTY_LOOK : null;
+  const SLOTS7 = ["hat", "hair", "shirt", "skin", "feet", "aura", "held"];
+  const cosSup = { hat: false, hair: false, shirt: false, skin: false, feet: false, aura: false, held: false, all: false };
+  const cosShown = [null, null, null, null, null, null, null];
+  const cosAnim = { time: 0, moving: false, speed: 0, inWater: false, hidden: false };
+  let cosHandle = null, cosWhere = "none", arenaSessionName = "";
+  const myName = () => online.name || arenaSessionName || "";
+  function myLook() { return CD && CD.lookOf ? CD.lookOf(progress.cos.get(), progress.inv.owned(), myName()) : null; }
+  const lookEmpty = (L) => !L || !(L.hat || L.hair || L.shirt || L.skin || L.feet || L.aura || L.held);
+  // A4.2: levels 1-8, 14, 15, M1-M5, the arena, the wardrobe: everything; 9-13 and 16: head / shirt hidden under
+  // story gear (ctx.gear.worn, polled each frame); Level 17 (the self is "your exact look") and M6-M10: nothing
+  function cosPolicy(id) {
+    if (isArena(id)) return "all";
+    if (isMg(id)) return id - MG_BASE <= 5 ? "all" : "none";
+    if (id === 17 || !(id >= 1)) return "none";
+    return (id >= 9 && id <= 13) || id === 16 ? "gear" : "all";
+  }
+  function applyLook(where) {
+    cosWhere = where;
+    if (!cosmetics || !COS_EMPTY) return;
+    const L = where === "none" ? null : myLook();
+    // nothing on: the dressing is never even built (the player runs every level on exactly today's shaders)
+    if (lookEmpty(L)) { if (cosHandle) { try { cosHandle.set(COS_EMPTY); } catch (e) { console.error(e); } } return; }
+    try {
+      if (!cosHandle) cosHandle = cosmetics.dress(platypus, L, { shadows: true, lod: "full" });
+      else cosHandle.set(L);
+    } catch (e) { console.error(e); }
+    for (let i = 0; i < 7; i++) cosShown[i] = null;
+  }
+  function updateCos(dt, t) {
+    if (!cosHandle) return;
+    const gw = cosWhere === "gear" ? svc.gear.worn : null;
+    const head = !!(gw && gw.head), body = !!(gw && gw.body);
+    for (let i = 0; i < 7; i++) {
+      const s = SLOTS7[i];
+      const on = !cosSup.all && !cosSup[s] && !(head && (i === 0 || i === 1 || i === 6)) && !(body && i === 2);
+      if (cosShown[i] !== on) { cosShown[i] = on; try { cosHandle.setVisible(s, on); } catch (e) { /* ignore */ } }
+    }
+    cosAnim.time = t; cosAnim.moving = player.moving; cosAnim.speed = player.speed; cosAnim.inWater = player.inWater;
+    cosAnim.hidden = !platypus.group.visible || player.hidden || cinema.playing;
+    try { cosHandle.update(dt, cosAnim); if (cosmetics.update) cosmetics.update(dt, t); } catch (e) { /* a cosmetics problem never stops the game */ }
+  }
+  // a level can hide more: ctx.cosmetics.suppress("hat" | ... | "all") / restore() (reset by teardown)
+  ctx.cosmetics = {
+    suppress(slot) { if (slot in cosSup) cosSup[slot] = true; },
+    restore() { for (const k in cosSup) cosSup[k] = false; },
+    get handle() { return cosHandle; },
+  };
+  function cosReset() { ctx.cosmetics.restore(); applyLook("none"); }
+
+  // ---- the wardrobe preview (A4.6): the player's own platypus on a pillow, rendered into the inventory's preview
+  // pane while the inventory is open on the main screen (<= 12 calls)
+  const wr = { on: false, scene: null, cam: null, yaw: 0.6, spin: 0.35, t: 0, cheer: 0, arenaCam: false, arenaYaw: 0 };
+  function buildWardrobe() {
+    if (wr.scene) return;
+    const S = new THREE.Scene();
+    S.background = new THREE.Color(0x151a29);
+    S.add(new THREE.HemisphereLight(0xfff3e4, 0x2c3150, 1.35));
+    const key = new THREE.DirectionalLight(0xffdcb4, 2.3); key.position.set(2.4, 3.4, 2.2); S.add(key);
+    const rim = new THREE.DirectionalLight(0x9fb8ff, 0.9); rim.position.set(-2.5, 1.6, -2.4); S.add(rim);
+    const pillow = new THREE.Mesh(new THREE.SphereGeometry(0.62, 32, 14), new THREE.MeshStandardMaterial({ color: 0xf3ece2, roughness: 0.92 }));
+    pillow.scale.set(1.25, 0.28, 1.05); pillow.position.y = -0.17; S.add(pillow);
+    wr.scene = S;
+    wr.cam = new THREE.PerspectiveCamera(32, 1, 0.1, 30);
+  }
+  function wardrobeOpen(open, where) {
+    if (where === "arena") {
+      // in the arena the preview IS the world: the camera swings to a 3/4 front view of you
+      if (open) { wr.arenaCam = true; wr.arenaYaw = 0; ctx.takeCamera(); }
+      else if (wr.arenaCam) { wr.arenaCam = false; arenaWardrobeCamOff(); ctx.releaseCamera(0.6); applyLook(cosWhere === "none" ? "all" : cosWhere); if (active && active.onLook) { try { active.onLook(); } catch (e) { console.error(e); } } }
+      if (aui.syncPanels) aui.syncPanels();
+      return;
+    }
+    if (open) {
+      if (mode !== "menu" || wr.on) return;
+      buildWardrobe();
+      wr.on = true; wr.t = 0;
+      scene.remove(platypus.group);
+      wr.scene.add(platypus.group);
+      platypus.group.position.set(0, 0, 0);
+      platypus.group.rotation.set(0, wr.yaw, 0);
+      platypus.group.visible = true;
+      applyLook("wardrobe");
+    } else if (wr.on) {
+      wr.on = false;
+      wr.scene.remove(platypus.group);
+      scene.add(platypus.group);
+      platypus.group.visible = false;
+      applyLook("none");
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+    }
+  }
+  function renderWardrobe(raw) {
+    const r = inv.previewRect();
+    if (!r || !wr.on) return;
+    wr.t += raw;
+    if (wr.spin) wr.yaw += raw * wr.spin;
+    platypus.group.rotation.set(0, wr.yaw, 0);
+    anim.speed = 0; anim.maxSpeed = 3; anim.grounded = true; anim.vy = 0; anim.turn = 0; anim.moving = false; anim.time = wr.t;
+    anim.swimming = anim.diving = anim.carrying = anim.inWater = false;
+    platypus.update(raw, anim);
+    updateCos(raw, wr.t);
+    if (cosmetics && cosmetics.update && !cosHandle) { try { cosmetics.update(raw, wr.t); } catch (e) { /* ignore */ } }
+    const c = wr.cam, a = 0.35;
+    c.aspect = r.width / r.height;
+    c.fov = c.aspect < 0.9 ? 42 : 32;
+    c.updateProjectionMatrix();
+    const d = c.aspect < 0.9 ? 2.6 : 2.3;
+    c.position.set(Math.sin(a) * d, 0.95, Math.cos(a) * d);
+    c.lookAt(0, 0.22, 0);
+    const H = window.innerHeight;
+    renderer.setScissorTest(true);
+    renderer.setViewport(r.left, H - r.bottom, r.width, r.height);
+    renderer.setScissor(r.left, H - r.bottom, r.width, r.height);
+    renderer.render(wr.scene, c);
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+  }
+  // in the arena with the inventory open: a 3/4 front view of the player (drag turns it)
+  const vW = new THREE.Vector3();
+  function arenaWardrobeCam(raw) {
+    const a = player.yaw + 0.7 + wr.arenaYaw, d = 2.6;
+    vW.set(player.x + Math.sin(a) * d, player.y + 1.05, player.z + Math.cos(a) * d);
+    camera.position.lerp(vW, Math.min(1, raw * 6));
+    camera.lookAt(player.x, player.y + 0.3, player.z);
+    // centre the player in the free part of the screen (left of the inventory panel / above the phone sheet)
+    const r = inv.previewRect(), W = window.innerWidth, H = window.innerHeight;
+    if (r && r.width > 0 && r.height > 0) camera.setViewOffset(W, H, Math.round(W / 2 - (r.left + r.width / 2)), Math.round(H / 2 - (r.top + r.height / 2)), W, H);
+  }
+  function arenaWardrobeCamOff() { if (camera.view && camera.view.enabled) camera.clearViewOffset(); }
+  hooks.open = wardrobeOpen;
+  hooks.turn = (dx) => { if (wr.on) { wr.yaw += dx * 0.012; wr.spin = 0; } else if (wr.arenaCam) wr.arenaYaw += dx * 0.012; };
+  hooks.equip = (slot, id) => {
+    if (wr.on) applyLook("wardrobe");
+    else if (mode === "level") applyLook(cosWhere === "none" ? cosPolicy(activeN) : cosWhere);
+    if (id && (wr.on || wr.arenaCam) && platypus.celebrate) { try { platypus.celebrate(); } catch (e) { /* ignore */ } }
+    if (mode === "level" && active && active.onLook) { try { active.onLook(); } catch (e) { console.error(e); } }
+  };
+
+  // ctx.arena (ARENA.md A3): what the arena level needs from the engine
+  ctx.arena = {
+    ui: aui, invui: inv,
+    online: { get name() { return myName(); }, get pid() { return progress.cos.pid; }, store: () => online.store() },
+    save: progress.arena, inv: progress.inv,
+    look: myLook,
+    get cos() { return cosmetics; },
+  };
   const inp = { sx: 0, sy: 0, jumpT: 0, jumpHeld: false, skipHeld: false };
   const KEY_ACTION = { KeyJ: "primary", KeyK: "secondary", KeyL: "tailSlap", KeyH: "hold", KeyQ: "potion", KeyR: "scream", KeyF: "fire", Digit1: "trick1", Digit2: "trick2", Digit3: "trick3", Digit4: "trick4",
     Numpad1: "trick1", Numpad2: "trick2", Numpad3: "trick3", Numpad4: "trick4",
@@ -529,6 +717,8 @@ function boot() {
     else if (e.code === "Enter") ui.advance();
     else if (e.code === "KeyE") { held.interact = true; doInteract(); }
     else if (e.code === "KeyM") { muted = !muted; audio.setListenerMuted(muted); ui.hint(muted ? "Sound off" : "Sound on", 1.2); }
+    // the arena: Esc (no arena panel open: arenaui eats it otherwise) asks "LEAVE THE ARENA?"
+    else if (e.code === "Escape" && mode === "level" && isArena(activeN) && !leaveOpen() && !menuHidden) openLeave();
   });
   window.addEventListener("keyup", (e) => {
     if (typing(e)) return;
@@ -542,7 +732,8 @@ function boot() {
   });
   let stickId = -1, stickX = 0, stickY = 0, lookId = -1, lookX = 0, lookY = 0, mouseDrag = false;
   const STICK_R = 52;
-  function homeStick() { ui.setStick(false, Math.min(92, Math.max(64, window.innerWidth * 0.19)), window.innerHeight - 104, 0, 0); }
+  // in the arena on a portrait phone the round buttons take two rows: the stick rests higher so Slap / Pulse stay clear
+  function homeStick() { const up = document.body.classList.contains("inarena") && window.innerHeight > window.innerWidth * 1.2 ? (window.innerHeight >= 760 ? 186 : 146) : 104; ui.setStick(false, Math.min(92, Math.max(64, window.innerWidth * 0.19)), window.innerHeight - up, 0, 0); }
   homeStick();
   function releaseInput() {
     for (const k in keys) keys[k] = false;
@@ -606,10 +797,20 @@ function boot() {
         ui.setStick(true, stickX, stickY, 0, 0);
       } else if (lookId < 0) {
         lookId = e.pointerId; lookX = e.clientX; lookY = e.clientY;
+        // build mode: this touch may be a TAP (lifted within 300 ms, moved < 12 px); otherwise it is the orbit drag
+        if (pointerMode === "build") { bTap.on = true; bTap.id = e.pointerId; bTap.x = e.clientX; bTap.y = e.clientY; bTap.t = performance.now(); bTap.touch = true; }
       }
       return;
     }
     if (!running) return;
+    if (pointerMode === "build") {
+      // build mode, mouse: drags orbit as usual; a left click that moved < 6 px is a tap for the level (never primary)
+      canvas.setPointerCapture(e.pointerId);
+      mouseDrag = true; lookX = e.clientX; lookY = e.clientY;
+      io.mouseX = e.clientX; io.mouseY = e.clientY;
+      if (e.button === 0) { bTap.on = true; bTap.id = e.pointerId; bTap.x = e.clientX; bTap.y = e.clientY; bTap.t = performance.now(); bTap.touch = false; }
+      return;
+    }
     canvas.setPointerCapture(e.pointerId);
     // (with the gun out the left button aims and fires instead of orbiting; the right button still orbits)
     mouseDrag = !(e.button === 0 && svc.abilities.shoot.on); lookX = e.clientX; lookY = e.clientY;
@@ -637,8 +838,9 @@ function boot() {
     } else {
       mouseX = io.mouseX = e.clientX; mouseY = io.mouseY = e.clientY; pickDirty = true; io.mouseT = time.real;
       if (pointerMode === "tap" && running) { if (mode === "level" && active && active.onPointerMove) active.onPointerMove(e.clientX, e.clientY); return; }
+      if (pointerMode === "build" && running && mode === "level" && active && active.onPointerMove) { try { active.onPointerMove(e.clientX, e.clientY); } catch (err) { console.error(err); } }
       // a second mouse button pressed while one is held arrives as a pointermove (button 0 / 2), not a pointerdown
-      if (running) {
+      if (running && pointerMode !== "build") {
         if (e.button === 0) act("primary");
         else if (e.button === 2) act("secondary");
       }
@@ -649,6 +851,14 @@ function boot() {
     }
   });
   function pointerEnd(e) {
+    if (bTap.on && e.pointerId === bTap.id) {
+      bTap.on = false;
+      const moved = Math.hypot(e.clientX - bTap.x, e.clientY - bTap.y);
+      const ok = e.type === "pointerup" && (bTap.touch ? moved < 12 && performance.now() - bTap.t < 300 : moved < 6);
+      if (ok && pointerMode === "build" && running && mode === "level" && active && active.onTap) {
+        try { active.onTap(e.clientX, e.clientY, bTap.touch ? "touch" : "mouse"); } catch (err) { console.error(err); }
+      }
+    }
     if (e.pointerId === stickId) { stickId = -1; inp.sx = inp.sy = 0; homeStick(); }
     if (e.pointerId === lookId) lookId = -1;
     if (e.pointerType !== "touch" && !e.buttons) mouseDrag = false;
@@ -740,7 +950,13 @@ function boot() {
     if (leaveOpen()) return;
     releaseInput();
     const c = progress.current, kept = !!c && c.lv === activeN && !NO_RESUME[activeN];
-    if (isMg(activeN)) {
+    leaveStay.textContent = "Keep playing";
+    if (isArena(activeN)) {
+      leaveDlg.querySelector("h2").textContent = "LEAVE THE ARENA?";
+      leaveGo.textContent = "Leave";
+      leaveStay.textContent = "Stay";
+      leaveDlg.querySelector(".sub").textContent = "You go back to the main screen.";
+    } else if (isMg(activeN)) {
       const m = activeN - MG_BASE, run = progress.mg.armory.run;
       leaveDlg.querySelector("h2").textContent = "LEAVE THIS MINIGAME?";
       leaveGo.textContent = "Leave minigame";
@@ -1084,7 +1300,7 @@ function boot() {
     time.real += raw;
     time.rawDt = raw;
     ui.update(raw);
-    if (!running) { cinema.update(raw, inp.skipHeld); return; }
+    if (!running) { cinema.update(raw, inp.skipHeld); if (wr.on) renderWardrobe(raw); return; }
     if (time.scale !== tsTo) time.scale += clamp(tsTo - time.scale, -tsRate * raw, tsRate * raw);
     const dt = raw * time.scale;
     time.dt = dt;
@@ -1127,12 +1343,14 @@ function boot() {
       if (e.t <= 0) { timers.splice(i, 1); i--; if (e.gen === timerGen) e.fn(); }
     }
     if (active && mode !== "menu") active.update(dt, time.now);
+    if (cosHandle) updateCos(dt, time.now);
     idleNudge(raw);
     guardMenu(raw);
     trackResume(raw);
     if (world && world.update) world.update(dt, time.now, player.x, player.z);
     fx.update(dt, time.now);
     updateCamera(dt, raw);
+    if (wr.arenaCam && camCtl.taken && !cinema.playing) arenaWardrobeCam(raw);
     cinema.update(raw, inp.skipHeld);
     blendEnv(dt);
     followSun(player.x, player.y, player.z);
@@ -1162,7 +1380,12 @@ function boot() {
     mode = "menu";
     active = null; activeN = 0;
     pending = null; spotManual = false;
-    pointerMode = null; mgPauseReset(); mgScore = null; ctx.levelOpts.mg = 0; ctx.levelOpts.cont = null;
+    pointerMode = null; mgPauseReset(); mgScore = null; ctx.levelOpts.mg = 0; ctx.levelOpts.cont = null; ctx.levelOpts.arena = null;
+    bTap.on = false;
+    if (inv.isOpen) inv.close();
+    wr.arenaCam = false; arenaWardrobeCamOff();
+    if (aui.bound) aui.unbind();
+    cosReset();
     timerGen++; timers.length = 0;
     colliders.length = 0;
     pick.clear();
@@ -1249,7 +1472,7 @@ function boot() {
   let pending = null;
   const BADGE = { "16": "secret", "17": "won1" }; // endings with a badge on their circle (a hat, a silver star)
   function recordWin() {
-    if ((mode !== "level" && mode !== "leaving") || !activeN || wonN === activeN) return;
+    if ((mode !== "level" && mode !== "leaving") || !activeN || wonN === activeN || isArena(activeN)) return; // the arena is never "won"
     if (isMg(activeN)) {
       // a minigame: its own beaten flag + the next one opens (never progress.beat); M6-M8 drop the wave checkpoint
       const m = activeN - MG_BASE;
@@ -1270,7 +1493,7 @@ function boot() {
   // ctx.setEnding(name, { unlock = true, board = true, beat = true }): call once, before the level's end card
   function setEnding(name, o) {
     if (mode !== "level" || !activeN || typeof name !== "string" || !/^[a-z0-9_]{1,20}$/i.test(name)) return false;
-    if (isMg(activeN)) return false; // minigames have no endings
+    if (isArena(activeN) || isMg(activeN)) return false; // the arena and the minigames have no endings
     if (wonN === activeN) {
       // too late to change what the win did; still record which ending it was
       console.warn("ctx.setEnding(" + name + ") after the win was saved: call it before the end card");
@@ -1286,7 +1509,7 @@ function boot() {
   // it, the engine stops guessing the spot from state().step for the rest of the run. saveSpot(null) = no spot.
   let spotManual = false;
   ctx.saveSpot = (name) => {
-    if (mode !== "level" || !activeN || wonN === activeN || NO_RESUME[activeN] || isMg(activeN)) return false;
+    if (mode !== "level" || !activeN || wonN === activeN || NO_RESUME[activeN] || isArena(activeN) || isMg(activeN)) return false;
     spotManual = true;
     if (name === null) { progress.clearCurrent(); return true; }
     if (typeof name !== "string" || !/^[a-z0-9_]{1,24}$/i.test(name)) return false;
@@ -1304,7 +1527,7 @@ function boot() {
   const NO_RESUME = { 1: true, 4: true }; // the tutorial and the coin show restart from the top
   let resumeT = 0;
   function trackResume(raw) {
-    if (mode !== "level" || !active || wonN === activeN || NO_RESUME[activeN] || spotManual || isMg(activeN)) return;
+    if (mode !== "level" || !active || wonN === activeN || NO_RESUME[activeN] || spotManual || isArena(activeN) || isMg(activeN)) return;
     resumeT -= raw;
     if (resumeT > 0) return;
     resumeT = 1;
@@ -1360,12 +1583,44 @@ function boot() {
     if (mode !== "menu" || m < 1 || m > MG_COUNT || !progress.mg.isUnlocked(m) || !progress.mg.isReleased(m)) return Promise.resolve(false);
     return launch(MG_BASE + m, o);
   }
-  // the one place a level or a minigame starts (id = level number, or MG_BASE + m)
+  // THE ARENA (ARENA.md A3). o: { room?, relay?, mapNs?, practice? } (tests only; filtered by arena-config's rules, A8.1:
+  // relay / practice only on localhost, room / mapNs only as probe names). The page's ?arenaRoom= / ?arenaMap= too.
+  function arenaOpts(o) {
+    const out = { room: undefined, relay: undefined, mapNs: undefined, practice: undefined };
+    if (!AC || !AC.arenaOverrides) return out;
+    let q = {};
+    try { q = AC.arenaOverrides(new URLSearchParams(location.search), location.hostname); } catch (e) { q = {}; }
+    const a = o && typeof o === "object" ? AC.arenaOverrides(o, location.hostname) : {};
+    return Object.assign(out, q, a);
+  }
+  function startArena(o) {
+    if (mode !== "menu") return Promise.resolve(false);
+    return launch(ARENA_ID, o);
+  }
+  // the ⚔ Arena button: no name yet -> the name dialog first; cancelled -> a session-only random name (never saved)
+  function openArena() {
+    if (mode !== "menu" || !progress.arena.isOpen()) return;
+    audio.resume(); audio.uiClick();
+    if (!online.name && !arenaSessionName) {
+      ui.openNameDialog({ message: "Pick a name so the other players can see you!", onDone(nm) {
+        if (!nm && !online.name) arenaSessionName = randomName();
+        startArena();
+      } });
+      return;
+    }
+    startArena();
+  }
+  hooks.arena = openArena;
+  // the one place a level, a minigame or the arena starts (id = level number, MG_BASE + m, or ARENA_ID)
+  let ownedAtLaunch = null, invOpenAtLaunch = false, arenaOpenAtLaunch = false;
   function launch(id, o) {
-    const mg = isMg(id), m = mg ? id - MG_BASE : 0, n = id;
-    const hard = !mg && n === 4 && !!(o && o.hard) && progress.l4hardUnlocked;
+    const arena = isArena(id), mg = !arena && isMg(id), m = mg ? id - MG_BASE : 0, n = id;
+    const hard = !mg && !arena && n === 4 && !!(o && o.hard) && progress.l4hardUnlocked;
     ctx.levelOpts.hard = hard;
     ctx.levelOpts.mg = m;
+    ctx.levelOpts.arena = arena ? arenaOpts(o) : null;
+    if (inv.isOpen) inv.close();
+    ownedAtLaunch = progress.inv.owned(); invOpenAtLaunch = progress.inv.isOpen(); arenaOpenAtLaunch = progress.arena.isOpen();
     let cont = null;
     if (mg && o && o.cont) {
       const run = progress.mg.armory.run;
@@ -1377,11 +1632,11 @@ function boot() {
     mode = "loading";
     audio.resume();
     audio.uiClick();
-    if (mg) ui.menuGoMg(m); else ui.menuGo(n);
+    if (arena || mg) ui.menuGoMg(m); else ui.menuGo(n);
     ui.setBlack(true);
     const covered = new Promise((res) => ui.after(0.55, res));
-    const loaded = mg
-      ? (mgMods[m - 1] ? Promise.resolve(mgMods[m - 1]) : mgLoad(m).then((x) => (mgMods[m - 1] = x)))
+    const loaded = arena ? (arenaMod ? Promise.resolve(arenaMod) : ARENA_LOADER().then((x) => (arenaMod = x)))
+      : mg ? (mgMods[m - 1] ? Promise.resolve(mgMods[m - 1]) : mgLoad(m).then((x) => (mgMods[m - 1] = x)))
       : (mods[n - 1] ? Promise.resolve(mods[n - 1]) : LOADERS[n - 1]().then((x) => (mods[n - 1] = x)));
     return Promise.all([loaded, covered]).then(([mod]) => {
       // behind the black cover: build (first time), warm the shaders, reset, enter
@@ -1393,27 +1648,32 @@ function boot() {
       svc.reset();
       resetPlayer();
       pointerMode = null; mgScore = null;
-      let L = mg ? mgLevels[m - 1] : levels[n - 1];
+      let L = arena ? arenaLevel : mg ? mgLevels[m - 1] : levels[n - 1];
       if (!L) {
         L = mod.createLevel(ctx);
-        if (mg) mgLevels[m - 1] = L; else levels[n - 1] = L;
+        if (arena) arenaLevel = L; else if (mg) mgLevels[m - 1] = L; else levels[n - 1] = L;
         if (L.build) L.build();
       }
       active = L; activeN = id;
       L.enter();
-      if (!world) throw new Error((mg ? "minigame " + m : "level " + n) + " did not call ctx.setWorld() in enter()");
+      if (!world) throw new Error((arena ? "the arena" : mg ? "minigame " + m : "level " + n) + " did not call ctx.setWorld() in enter()");
+      applyLook(cosPolicy(id)); // A4.2: what the player wears here
       platypus.group.visible = !player.hidden;
       mode = "level";
       running = true;
       sinceEnter = 0; last = performance.now();
       canvas.focus();
-      runTimer.start(id, { hard });
+      if (!arena) runTimer.start(id, { hard }); // the arena: no run clock, no board, no resume
       runBegan = false; resultOnCard = false; runResult = null; deferredSubmit = null;
       wonN = 0; wonUnlock = 0; wonBadge = 0; resumeT = 3; pending = null; spotManual = false;
       ui.setRunResult(null);
       if (pauseHidden) runTimer.pause();
       if (pauseBlur) runTimer.pause();
-      if (mg) {
+      if (arena) {
+        progress.inv.setUiBit(2); // the arena button's NEW dot goes
+        arenaSecs0 = progress.arena.seconds;
+        ui.showRunClock(false);
+      } else if (mg) {
         progress.mg.markPlayed(m);
         online.startMg(m);
         ui.showRunClock(m <= 5, progress.mg.best(m));
@@ -1426,10 +1686,23 @@ function boot() {
       return true;
     }).catch((e) => { fail(e); return false; });
   }
+  function fmtArena(s) { s = Math.max(0, s | 0); const h = Math.floor(s / 3600), mi = Math.floor((s % 3600) / 60); return h ? h + " h " + mi + " min" : mi ? mi + " min" : s + " s"; }
+  // A1 / B2: the reward toasts on the main screen for what this run unlocked (compared with what was owned at launch)
+  function rewardList() {
+    const list = [];
+    if (!invOpenAtLaunch && progress.inv.isOpen()) list.push({ kind: "inv", text: "NEW! INVENTORY — wear the cool things you earn" });
+    if (!arenaOpenAtLaunch && progress.arena.isOpen() && (!AC || AC.ARENA_ON !== false)) list.push({ kind: "arena", text: "NEW! ARENA — play online with real players" });
+    if (progress.inv.isOpen() && ownedAtLaunch && CD && CD.ITEMS) {
+      const now = progress.inv.owned();
+      for (const it of CD.ITEMS) if (now.has(it.id) && !ownedAtLaunch.has(it.id)) list.push({ item: it.id, text: (it.slot === "hat" ? "NEW HAT: " : "NEW: ") + it.name });
+    }
+    return list;
+  }
   function leave(beaten) {
     if (mode !== "level") return;
     mode = "leaving";
-    const n = activeN, mg = isMg(n);
+    const n = activeN, arena = isArena(n), mg = !arena && isMg(n);
+    if (arena) beaten = false; // the arena cannot be won
     if (beaten) finishRun(); else { runTimer.discard(); runResult = null; deferredSubmit = null; ui.setRunResult(null); }
     if (beaten) recordWin();
     const un = beaten && wonN === n ? wonUnlock : 0;
@@ -1450,13 +1723,19 @@ function boot() {
       ui.setBlack(true, true);
       teardown();
       const onUnlock = () => { (audio.levelUnlock || audio.objective).call(audio); };
+      const rewards = arena ? [] : rewardList();
       // a minigame never plays the LEVEL circle unlock (unlock: 0); it goes back to the section, scrolled
-      if (mg) ui.showMenu(progress, { unlock: 0, badge: 0, mgUnlock: un, toMg: true, onUnlock });
+      if (arena) {
+        ui.showMenu(progress, { unlock: 0, badge: 0 });
+        const got = progress.arena.seconds - arenaSecs0;
+        if (got > 0) inv.rewards([{ kind: "time", text: "Arena time: +" + fmtArena(got) + " (total " + fmtArena(progress.arena.seconds) + ")" }], 0.6);
+      } else if (mg) ui.showMenu(progress, { unlock: 0, badge: 0, mgUnlock: un, toMg: true, onUnlock });
       else if (mgFirst) ui.showMenu(progress, { unlock: un, badge, onUnlock, mgUnlock: 1, mgDelay: 2.2, mgTip: "NEW! MINIGAMES unlocked" });
       else ui.showMenu(progress, { unlock: un, badge, onUnlock });
       // let the black cover paint once before it fades off the level select
       ui.after(0.12, () => ui.setBlack(false));
       if (beaten) afterMenu();
+      if (rewards.length) inv.rewards(rewards, un ? 2.9 : badge ? 1.7 : 0.9);
     });
   }
   // a minigame circle (never progress.current / NO_RESUME): M6-M8 with a wave checkpoint ask CONTINUE / START OVER
@@ -1600,7 +1879,10 @@ function boot() {
       s.music = { state: music.state, intensity: music.intensity, bpm: music.bpm };
       s.run = { ms: runTimer.ms, running: runTimer.running, stopped: runTimer.stopped, paused: runTimer.paused, assisted: runTimer.assisted, hard: runTimer.hard, level: runTimer.level, result: runResult };
       s.online = { enabled: online.enabled, name: online.name, id: online.id, claimed: online.claimed };
-      s.levelOpts = { hard: ctx.levelOpts.hard, mg: ctx.levelOpts.mg, cont: ctx.levelOpts.cont };
+      s.levelOpts = { hard: ctx.levelOpts.hard, mg: ctx.levelOpts.mg, cont: ctx.levelOpts.cont, arena: ctx.levelOpts.arena };
+      if (isArena(activeN) && active && active.state) { try { s.arena = active.state(); } catch (e) { s.arena = null; } }
+      s.inv = inv.state();
+      s.cos = { dressed: !!cosHandle, where: cosWhere, wardrobe: wr.on, arenaCam: wr.arenaCam, stats: cosHandle && cosHandle.stats ? cosHandle.stats : null, module: !!cosmetics };
       s.mg = mgDbg.state();
       s.timeScale = time.scale;
       s.fps = fps;
@@ -1615,6 +1897,24 @@ function boot() {
     startLevel,
     startMinigame(m, o) { return startMinigame(m, o); },
     mg: mgDbg,
+    // ARENA.md A14.1
+    startArena(o) { runTimer.markAssisted(); return startArena(o); },
+    inv: {
+      owned() { return Array.from(progress.inv.owned()); },
+      look() { return myLook(); },
+      equip(slot, id) { const ok = progress.cos.setEq(slot, id); if (ok) { hooks.equip(slot, id); inv.refresh(); } return ok; },
+      unequip(slot) { const ok = progress.cos.setEq(slot, ""); if (ok) { hooks.equip(slot, ""); inv.refresh(); } return ok; },
+      setText(tx, txc) { const r = progress.cos.setText(tx, txc); if (r.ok) { hooks.equip("shirt", ""); inv.refresh(); } return r; },
+      setMoves(mv) { progress.cos.setMoves(mv); inv.refresh(); return progress.cos.get().mv.slice(); },
+      open(tab) { inv.open(tab || null, mode === "level" && isArena(activeN) ? "arena" : "menu"); return inv.isOpen; },
+      close() { inv.close(); },
+      state() { return inv.state(); },
+      dressStats() { return cosHandle && cosHandle.stats ? cosHandle.stats : { calls: 0, tris: 0 }; },
+      rewards() { return rewardList(); },
+    },
+    aui,
+    arenaOpts,
+    isMg, isArena,
     unlock(n) { runTimer.markAssisted(); progress.unlock(n); if (mode === "menu") ui.showMenu(progress); },
     unlockAll() { runTimer.markAssisted(); progress.unlock(LEVEL_COUNT); if (mode === "menu") ui.showMenu(progress); },
     resetProgress() { progress.reset(); if (mode === "menu") ui.showMenu(progress); },
