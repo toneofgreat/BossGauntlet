@@ -261,12 +261,23 @@ export function extendUI(ui) {
   // ("Sneak" on foot; the default "Down" is the helicopter's descend).
   const downLab = el.btnDown.querySelector(".lab");
   let downText = "Down";
+  const screamLab = el.btnScream.querySelector(".lab"), fireLab = el.btnFire.querySelector(".lab");
+  let screamText = "Scream", fireText = "Fire";
+  const potionLab = el.btnPotion.querySelector(".lab");
+  let potionText = "Potion";
   function setAbilities(a) {
     baseAbilities(a);
     a = a || {};
     for (const k in EXTRA) EXTRA[k].classList.toggle("show", !!a[k]);
     const t = typeof a.down === "string" ? a.down : "Down";
     if (t !== downText) { downText = t; downLab.textContent = t; }
+    // optional labels for the Scream / Fire buttons (minigame 1: "Burst" / "Zap"); missing = the usual words
+    const sl = typeof a.screamLabel === "string" ? a.screamLabel : "Scream", fl = typeof a.fireLabel === "string" ? a.fireLabel : "Fire";
+    if (sl !== screamText) { screamText = sl; screamLab.textContent = sl; el.btnScream.setAttribute("aria-label", sl); }
+    if (fl !== fireText) { fireText = fl; fireLab.textContent = fl; el.btnFire.setAttribute("aria-label", fl); }
+    // optional label for the Potion button (the defense minigames: "Grenade"); missing = "Potion"
+    const pl = typeof a.potionLabel === "string" ? a.potionLabel : "Potion";
+    if (pl !== potionText) { potionText = pl; potionLab.textContent = pl; el.btnPotion.setAttribute("aria-label", pl); }
   }
   function setCooldown(which, frac) {
     if (!(which in cdLast)) { baseCooldown(which, frac); return; }
@@ -278,6 +289,243 @@ export function extendUI(ui) {
   // glow on a round button: "potion" | "scream" | "fire" (aiming / charging / firing)
   function setArmed(which, on) { if (EXTRA[which]) EXTRA[which].classList.toggle("armed", !!on); }
 
+  // =================================================================================== MINIGAMES (MINIGAMES.md A4)
+  const sfx = (name) => { try { const a = ui.audio; if (a && a[name]) a[name](); } catch (e) { /* ignore */ } };
+  const ENT = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" };
+  const esc = (s) => String(s === undefined || s === null ? "" : s).replace(/[&<>"']/g, (c) => ENT[c]);
+  const fmtInt = (n) => String(Math.max(0, Math.floor(n || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+  // ---------- wave pill (under the objective): "WAVE 7 / 10", "ROUND 12", "DAY 3" ----------
+  const wave = mk(topmid, "div", "wavePill", "", "");
+  let waveText = null;
+  function setWave(text) {
+    if (text === null || text === undefined || text === "") { if (waveText !== null) { wave.classList.remove("on"); waveText = null; } return; }
+    text = String(text);
+    if (text === waveText) return;
+    const was = waveText !== null;
+    waveText = text;
+    wave.textContent = text;
+    wave.classList.add("on");
+    if (was) restart(wave, "pop");
+  }
+
+  // ---------- countdown (top centre, replaces the run clock slot): "2:41" counting DOWN ----------
+  const cdown = mk(topmid, "div", "countdown", "", '<span class="lab"></span><span class="t">0:00</span><div class="segs"><div class="fill"></div><div class="ticks"></div></div>', topmid.firstChild);
+  const cdLab = cdown.querySelector(".lab"), cdT = cdown.querySelector(".t"), cdFill = cdown.querySelector(".fill"), cdTicks = cdown.querySelector(".ticks");
+  let cdSec = -1, cdLabel = null, cdSegSig = "", cdTotal = 0, cdFrac = -1, cdLow = false, cdOn = false;
+  // seconds null hides it; label optional ("TIME LEFT"); segments e.g. [60, 60, 60] draws a bar split into them
+  function setCountdown(seconds, label, segments) {
+    if (seconds === null || seconds === undefined) {
+      if (cdOn) { cdOn = false; cdown.classList.remove("on", "low", "segon"); document.body.classList.remove("cdOn"); cdSec = -1; cdFrac = -1; cdLow = false; }
+      return;
+    }
+    if (!cdOn) { cdOn = true; cdown.classList.add("on"); document.body.classList.add("cdOn"); }
+    const lab = label || "";
+    if (lab !== cdLabel) { cdLabel = lab; cdLab.textContent = lab; }
+    if (segments !== undefined) {
+      const sig = Array.isArray(segments) ? segments.join(",") : "";
+      if (sig !== cdSegSig) {
+        cdSegSig = sig;
+        cdTotal = 0;
+        let t = "";
+        if (Array.isArray(segments) && segments.length) {
+          for (const s of segments) cdTotal += Math.max(0, +s || 0);
+          let acc = 0;
+          for (let i = 0; i < segments.length - 1; i++) { acc += +segments[i] || 0; t += '<i style="left:' + ((acc / cdTotal) * 100).toFixed(2) + '%"></i>'; }
+        }
+        cdTicks.innerHTML = t;
+        cdown.classList.toggle("segon", cdTotal > 0);
+        cdFrac = -1;
+      }
+    }
+    const s = Math.max(0, Math.ceil(seconds - 1e-6));
+    if (s !== cdSec) {
+      cdSec = s;
+      const m = Math.floor(s / 60), r = s % 60;
+      cdT.textContent = m + ":" + (r < 10 ? "0" : "") + r;
+    }
+    const low = seconds < 10;
+    if (low !== cdLow) { cdLow = low; cdown.classList.toggle("low", low); }
+    if (cdTotal > 0) {
+      const f = q(seconds / cdTotal, 300);
+      if (f !== cdFrac) { cdFrac = f; cdFill.style.transform = "scaleX(" + f + ")"; }
+    }
+  }
+
+  // ---------- the shop (M6-M8 between waves, M10's market): right panel on desktop, bottom sheet on phones ----------
+  const shop = mk(document.body, "div", "shop", "", '<div class="shd"><div class="stt"></div><div class="scoins"><span class="coin"></span><b>0</b></div></div>' +
+    '<div class="slist" role="list"></div><button class="sready" type="button"><span class="k">R</span><span class="t">READY</span></button>');
+  shop.setAttribute("role", "dialog"); shop.setAttribute("aria-label", "Shop");
+  const shopTtl = shop.querySelector(".stt"), shopCoins = shop.querySelector(".scoins b"), shopList = shop.querySelector(".slist"), shopReady = shop.querySelector(".sready"), shopReadyT = shopReady.querySelector(".t");
+  let shopO = null, shopItems = [], shopCards = [], shopSel = -1, shopIdle = 0, shopBought = false, shopTimer = null, shopReadyLabel = "", shopShownT = -1;
+  const ST_TXT = { owned: "OWNED", equipped: "EQUIPPED", locked: "LOCKED", max: "MAX" };
+  function cardHtml(it, i) {
+    const st = it.state || "buy";
+    const right = st === "buy" ? '<span class="pr"><span class="coin"></span>' + fmtInt(it.price) + "</span>" : '<span class="pr st">' + (ST_TXT[st] || esc(st).toUpperCase()) + "</span>";
+    return (i < 9 ? '<span class="k">' + (i + 1) + "</span>" : "") + '<span class="ic">' + esc(it.icon || "") + '</span><span class="tx"><b class="nm">' + esc(it.name) + "</b>" +
+      (it.tag ? '<span class="tg">' + esc(it.tag) + "</span>" : "") + '<span class="ds">' + esc(it.desc || "") + "</span></span>" + right;
+  }
+  function paintShop() {
+    shopList.innerHTML = "";
+    shopCards = [];
+    shopItems.forEach((it, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "scard s-" + (it.state || "buy") + (i === shopSel ? " sel" : "");
+      b.setAttribute("role", "listitem");
+      b.setAttribute("aria-label", it.name + ((it.state || "buy") === "buy" ? ", " + it.price + " coins" : ", " + (ST_TXT[it.state] || it.state)));
+      b.innerHTML = cardHtml(it, i);
+      b.addEventListener("pointerdown", (e) => { e.stopPropagation(); });
+      b.addEventListener("click", (e) => { e.stopPropagation(); e.preventDefault(); shopSel = i; markSel(); buyAt(i); });
+      shopList.appendChild(b);
+      shopCards.push(b);
+    });
+  }
+  function setShopCoins(c) { if (c !== undefined && c !== null) shopCoins.textContent = fmtInt(c); }
+  function markSel() {
+    for (let i = 0; i < shopCards.length; i++) shopCards[i].classList.toggle("sel", i === shopSel);
+    shopReady.classList.toggle("sel", shopSel === shopItems.length);
+    const c = shopCards[shopSel];
+    if (c) { try { c.scrollIntoView({ block: "nearest" }); } catch (e) { /* ignore */ } }
+  }
+  function buyAt(i) {
+    if (!shopO) return;
+    const it = shopItems[i], card = shopCards[i];
+    if (!it || !card) return;
+    let r = null;
+    try { r = shopO.onBuy ? shopO.onBuy(it.id) : null; } catch (e) { console.error(e); r = null; }
+    if (r && r.ok) {
+      shopBought = true; shopReady.classList.remove("pulse");
+      setShopCoins(r.coins);
+      if (r.items) { shopItems = r.items.slice(); paintShop(); markSel(); }
+      const c2 = shopCards[i] || card;
+      restart(c2, "bought");
+      sfx("payout");
+    } else {
+      const pr = card.querySelector(".pr");
+      restart(card, "nope");
+      if (pr) restart(pr, "nope");
+      sfx("denied");
+      if (r && r.coins !== undefined) setShopCoins(r.coins);
+    }
+  }
+  function readyShop() {
+    if (!shopO) return;
+    const cb = shopO.onReady;
+    closeShop();
+    sfx("uiClick");
+    if (cb) cb();
+  }
+  shopReady.addEventListener("pointerdown", (e) => e.stopPropagation());
+  shopReady.addEventListener("click", (e) => { e.stopPropagation(); e.preventDefault(); readyShop(); });
+  shop.addEventListener("pointerdown", (e) => e.stopPropagation());
+  function paintReady() {
+    const t = shopTimer !== null ? " (" + Math.max(0, Math.ceil(shopTimer)) + ")" : "";
+    const txt = shopReadyLabel + t;
+    if (shopReadyT.textContent !== txt) shopReadyT.textContent = txt;
+  }
+  // o = { title, coins, items: [{ id, name, desc, price, icon, state, tag }], readyLabel, onBuy(id) -> { ok, coins, items? }, onReady(), timer }
+  function openShop(o) {
+    shopO = o || {};
+    shopItems = (shopO.items || []).slice();
+    shopSel = -1; shopIdle = 0; shopBought = false; shopShownT = performance.now();
+    shopTimer = typeof shopO.timer === "number" && shopO.timer > 0 ? shopO.timer : null;
+    shopTtl.textContent = shopO.title || "SHOP";
+    setShopCoins(shopO.coins || 0);
+    shopReadyLabel = shopO.readyLabel || "READY!";
+    paintReady();
+    shopReady.classList.remove("pulse", "sel");
+    paintShop();
+    shop.classList.add("on");
+    document.body.classList.add("shopOn");
+    ui.setObjective("Buy something or press READY", ui.touch ? "tap a card" : "1-" + Math.min(9, Math.max(1, shopItems.length)) + " / R");
+  }
+  function updateShop(p) {
+    if (!shopO || !p) return;
+    if (p.coins !== undefined) setShopCoins(p.coins);
+    if (p.items) { shopItems = p.items.slice(); if (shopSel > shopItems.length) shopSel = -1; paintShop(); markSel(); }
+    if (p.title !== undefined) shopTtl.textContent = p.title;
+    if (p.readyLabel !== undefined) { shopReadyLabel = p.readyLabel; paintReady(); }
+    if (p.timer !== undefined) { shopTimer = typeof p.timer === "number" && p.timer > 0 ? p.timer : null; paintReady(); }
+  }
+  function closeShop() {
+    if (!shopO && !shop.classList.contains("on")) return;
+    shopO = null; shopTimer = null;
+    shop.classList.remove("on");
+    document.body.classList.remove("shopOn");
+    shopReady.classList.remove("pulse");
+  }
+  // the shop's own keys, in the CAPTURE phase so nothing reaches the level (Digit1-8 are tricks, R the scream, Enter ui.advance)
+  window.addEventListener("keydown", (e) => {
+    if (!shopO || !shop.classList.contains("on")) return;
+    const c = e.code;
+    let used = true;
+    const dm = /^(Digit|Numpad)([1-9])$/.exec(c);
+    if (dm) { if (!e.repeat && performance.now() - shopShownT > 250) { const i = +dm[2] - 1; if (i < shopItems.length) { shopSel = i; markSel(); buyAt(i); } } }
+    else if (c === "ArrowDown" || c === "ArrowRight") { shopSel = Math.min(shopItems.length, shopSel + 1); markSel(); }
+    else if (c === "ArrowUp" || c === "ArrowLeft") { shopSel = Math.max(0, shopSel - 1); markSel(); }
+    else if (c === "Enter" || c === "NumpadEnter") { if (!e.repeat && performance.now() - shopShownT > 400) { if (shopSel >= 0 && shopSel < shopItems.length) buyAt(shopSel); else readyShop(); } }
+    else if (c === "KeyR") { if (!e.repeat && performance.now() - shopShownT > 400) readyShop(); }
+    else if (c === "Escape" || c === "Space") { /* swallowed */ }
+    else used = false;
+    if (used) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+
+  // ---------- game over (does NOT record a win): retry or back to the minigames ----------
+  const over = mk(document.body, "div", "mgOver", "modal", '<div class="mcard"><h2 class="okick">GAME OVER</h2><div class="otitle"></div><p class="sub"></p>' +
+    '<div class="mbtns"><button class="sec oleave" type="button"></button><button class="pri oretry" type="button"></button></div></div>');
+  over.setAttribute("role", "alertdialog"); over.setAttribute("aria-modal", "true");
+  const overTitle = over.querySelector(".otitle"), overSub = over.querySelector(".sub"), overRetry = over.querySelector(".oretry"), overLeave = over.querySelector(".oleave");
+  let overCb = null, overAt = 0;
+  function overChoose(retry) {
+    if (!overCb || performance.now() < overAt) return;
+    const cb = overCb; overCb = null;
+    over.classList.remove("on");
+    sfx("uiClick");
+    cb(!!retry);
+  }
+  overRetry.addEventListener("click", (e) => { e.stopPropagation(); overChoose(true); });
+  overLeave.addEventListener("click", (e) => { e.stopPropagation(); overChoose(false); });
+  over.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); overChoose(false); } });
+  over.addEventListener("keyup", (e) => e.stopPropagation());
+  // o: { title, sub, retry = "Try again", leave = "Back to minigames" }; cb(retry: bool)
+  function showGameOver(o, cb) {
+    o = o || {};
+    closeShop();
+    overTitle.textContent = o.title || "GAME OVER";
+    overSub.textContent = o.sub || "";
+    overRetry.textContent = o.retry || "Try again";
+    overLeave.textContent = o.leave || "Back to minigames";
+    overCb = cb || (() => {});
+    overAt = performance.now() + 700;
+    overRetry.style.opacity = ".4"; setTimeout(() => { overRetry.style.opacity = ""; }, 700);
+    over.classList.add("on");
+    setTimeout(() => { try { overRetry.focus(); } catch (e) { /* ignore */ } }, 720);
+  }
+  function hideGameOver() { over.classList.remove("on"); overCb = null; }
+
+  // ---------- PAUSED (minigames: window blur / hidden tab); any key or tap resumes ----------
+  const pause = mk(document.body, "div", "mgPause", "modal", '<div class="mcard"><h2>PAUSED</h2><p class="sub">Press any key or tap to go on.</p><div class="mbtns"><button class="pri" type="button">Keep playing</button></div></div>');
+  pause.setAttribute("role", "dialog"); pause.setAttribute("aria-modal", "true");
+  let pauseCb = null, pauseAt = 0;
+  function pauseResume() {
+    if (!pause.classList.contains("on") || performance.now() < pauseAt) return;
+    pause.classList.remove("on");
+    const cb = pauseCb; pauseCb = null;
+    if (cb) cb();
+  }
+  pause.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); pauseResume(); });
+  window.addEventListener("keydown", (e) => {
+    if (!pause.classList.contains("on")) return;
+    e.preventDefault(); e.stopPropagation();
+    if (!e.repeat) pauseResume();
+  }, true);
+  // on: true shows the card (onResume runs when the player taps / presses a key); false hides it without calling it
+  function showPause(on, onResume) {
+    if (on) { pauseCb = onResume || null; pauseAt = performance.now() + 250; pause.classList.add("on"); }
+    else { pause.classList.remove("on"); pauseCb = null; }
+  }
+
   // ---------- reset + per-frame ----------
   const baseReset = ui.resetHud, baseUpdate = ui.update;
   function resetHud() {
@@ -288,16 +536,29 @@ export function extendUI(ui) {
     for (const k in EXTRA) { EXTRA[k].classList.remove("show", "armed", "down"); }
     setCooldown("potion", 0); setCooldown("scream", 0); setCooldown("fire", 0);
     hurtT = 0;
+    setWave(null); setCountdown(null); closeShop(); hideGameOver(); showPause(false);
   }
   function update(dt) {
     baseUpdate(dt);
     if (cpT > 0) { cpT -= dt; if (cpT <= 0) cp.classList.remove("on"); }
     if (hurtT > 0) { hurtT -= dt; if (hurtT <= 0) el.hurt.classList.remove("on"); }
+    if (shopO) {
+      if (!shopBought) { shopIdle += dt; if (shopIdle > 10 && !shopReady.classList.contains("pulse")) shopReady.classList.add("pulse"); }
+      if (shopTimer !== null) {
+        shopTimer -= dt;
+        paintReady();
+        if (shopTimer <= 0) { shopTimer = null; readyShop(); }
+      }
+    }
   }
 
   Object.assign(ui, {
     setHealth, hurtFlash, setAmmo, setArmy, checkpoint, boss, setSeen, flight, setCharge, setPing, setVisor, mark,
     setAbilities, setCooldown, setArmed, resetHud, update,
+    setWave, setCountdown, openShop, updateShop, closeShop, showGameOver, hideGameOver, showPause,
   });
+  Object.defineProperty(ui, "shopOpen", { get: () => !!shopO && shop.classList.contains("on") });
+  Object.defineProperty(ui, "gameOverOpen", { get: () => over.classList.contains("on") });
+  Object.defineProperty(ui, "pauseOpen", { get: () => pause.classList.contains("on") });
   return ui;
 }

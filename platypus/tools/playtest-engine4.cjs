@@ -114,7 +114,7 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
     await inMenu(page);
     return text;
   };
-  const circles = (page) => page.evaluate(() => Array.from(document.querySelectorAll(".lvl")).map((b) => {
+  const circles = (page) => page.evaluate(() => Array.from(document.querySelectorAll("#levels .lvl")).map((b) => {
     const r = b.getBoundingClientRect();
     return { n: +b.dataset.n, l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, locked: b.classList.contains("locked"), cls: b.className, aria: b.getAttribute("aria-label") };
   }));
@@ -139,7 +139,7 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
         await p.setViewport({ width: w, height: h });
         await sleep(450);
         const r = await p.evaluate(() => {
-          const rs = Array.from(document.querySelectorAll(".lvl")).map((x) => x.getBoundingClientRect());
+          const rs = Array.from(document.querySelectorAll("#levels .lvl")).map((x) => x.getBoundingClientRect());
           const rows = []; for (const x of rs) { const y = Math.round(x.top); let q = rows.find((v) => Math.abs(v.y - y) < 8); if (!q) rows.push(q = { y, n: 0 }); q.n++; }
           const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
           const bad = [];
@@ -163,12 +163,12 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
       await sleep(300);
       // board tabs 1-17
       await p.click("#trophyBtn"); await sleep(400);
-      const tabs = await p.$$eval("#boards .btab", (t) => t.map((x) => x.textContent));
+      const tabs = await p.$$eval("#boards .btabs:not(.mgtabs) .btab", (t) => t.map((x) => x.textContent)); // (the level row; MINIGAMES.md adds an M1-M10 row below)
       check(tabs.length === 18 && tabs[16] === "17" && /17.5/.test(tabs[17]), "board tabs 1..17 + 17.5 (" + tabs.join(" ") + ")");
-      await p.evaluate(() => document.querySelectorAll("#boards .btab")[15].click()); await sleep(200);
-      for (let i = 0; i < 4; i++) { await p.keyboard.press("ArrowRight"); await sleep(80); }
+      await p.evaluate(() => document.querySelectorAll("#boards .btabs:not(.mgtabs) .btab")[15].click()); await sleep(200);
+      for (let i = 0; i < 2; i++) { await p.keyboard.press("ArrowRight"); await sleep(80); } // (one more walks on into the minigame row)
       const cur = await p.$eval("#boards .btab.on", (e) => e.textContent);
-      check(/17.5/.test(cur), "arrow keys stop at the last tab, 17.5 (" + cur + ")");
+      check(/17.5/.test(cur), "arrow keys reach the last level tab, 17.5 (" + cur + ")");
       const vis = await p.evaluate(() => { const t = document.querySelector("#boards .btab.on").getBoundingClientRect(), r = document.querySelector("#boards .btabs").getBoundingClientRect(); return t.left >= r.left - 1 && t.right <= r.right + 1; });
       check(vis, "the selected tab is scrolled into view");
       await shot(p, "boards-17");
@@ -203,18 +203,20 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
 
     // =========================================================================================== GATE (A1)
     if (run("gate")) {
-      log("GATE: on platyfy.com LIVE_RELEASED keeps 14-17 locked");
+      // (LIVE_RELEASED is now 17: every level is out on platyfy.com; the gate that still holds things back there is
+      //  MG_LIVE_RELEASED = 0 for the minigames. This part used to expect 14-17 padlocked, from when it was 13.)
+      log("GATE: on platyfy.com all 17 levels are released; MG_LIVE_RELEASED keeps the minigames locked");
       const d = await device("gate", { url: "http://xplatyfy.com:" + PORT + "/platypus/" });
       const host = await d.page.evaluate(() => location.hostname);
-      await d.page.evaluate(() => window.__platy.progress.unlock(17));
+      await d.page.evaluate(() => { window.__platy.progress.unlock(17); window.__platy.progress.setEnding(17, "lost1"); });
       await d.page.evaluate(() => window.__platy.ui.showMenu(window.__platy.progress));
       await sleep(300);
       const c = await circles(d.page);
-      check(host === "xplatyfy.com" && !c[12].locked && c.slice(13).every((x) => x.locked), "host " + host + ": 13 open, 14-17 padlocked (unlocked = " + (await st(d.page)).progress.unlocked + ")");
-      await d.page.click("#lvl14"); await sleep(300);
-      const s = await st(d.page);
-      const nope = await d.page.evaluate(() => document.getElementById("lvl14").classList.contains("nope"));
-      check(s.mode === "menu" && nope, "a locked 14 only shakes");
+      check(host === "xplatyfy.com" && c.length === 17 && c.every((x) => !x.locked), "host " + host + ": all 17 levels open (unlocked = " + (await st(d.page)).progress.unlocked + ")");
+      const mg = await d.page.evaluate(() => window.__platy.mg.state());
+      check(mg.released.every((x) => !x) && mg.unlocked.every((x) => !x), "host " + host + ": no minigame released (" + JSON.stringify(mg.released) + "), M1 stays locked even with the lost1 ending");
+      const sec = await d.page.evaluate(() => { const e = document.getElementById("mg1"); return { shown: !!(e && e.offsetParent), hint: !!(document.getElementById("mgHint") || {}).offsetParent }; });
+      check(!sec.shown, "host " + host + ": the MINIGAMES section is hidden there (" + JSON.stringify(sec) + ")");
       await shot(d.page, "gate");
       await d.ctx.close();
     }

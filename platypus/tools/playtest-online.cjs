@@ -326,17 +326,17 @@ function createMock(names) {
     }
     if (want("offline")) {
       log("OFFLINE: circles, layouts, boards");
-      const circles = await page.$$eval(".lvl", (b) => b.map((x) => ({ n: +x.dataset.n, cls: x.className, r: x.getBoundingClientRect() })));
+      const circles = await page.$$eval("#levels .lvl", (b) => b.map((x) => ({ n: +x.dataset.n, cls: x.className, r: x.getBoundingClientRect() })));
       check(circles.length === 17, "17 circles (" + circles.length + ")");
       const c12 = await page.$eval("#lvl12", (e) => getComputedStyle(e).getPropertyValue("--glow").trim());
       check(/255, ?106, ?26/.test(c12), "circle 12 is lava orange (" + c12 + ")");
       const c13 = await page.$eval("#lvl13", (e) => getComputedStyle(e).getPropertyValue("--glow").trim());
       check(/139, ?77, ?255/.test(c13), "circle 13 is deep purple (" + c13 + ")");
-      const rows = async () => page.$$eval(".lvl", (b) => { const ys = []; for (const x of b) { const y = Math.round(x.getBoundingClientRect().top); if (!ys.some((v) => Math.abs(v - y) < 8)) ys.push(y); } return ys.length; });
-      const rowCounts = async () => page.$$eval(".lvl", (b) => { const m = []; for (const x of b) { const y = Math.round(x.getBoundingClientRect().top); let r = m.find((v) => Math.abs(v.y - y) < 8); if (!r) m.push(r = { y, n: 0 }); r.n++; } return m.map((v) => v.n).join("+"); });
-      const wmin = async () => page.$$eval(".lvl", (b) => Math.min(...b.map((x) => x.getBoundingClientRect().width)));
+      const rows = async () => page.$$eval("#levels .lvl", (b) => { const ys = []; for (const x of b) { const y = Math.round(x.getBoundingClientRect().top); if (!ys.some((v) => Math.abs(v - y) < 8)) ys.push(y); } return ys.length; });
+      const rowCounts = async () => page.$$eval("#levels .lvl", (b) => { const m = []; for (const x of b) { const y = Math.round(x.getBoundingClientRect().top); let r = m.find((v) => Math.abs(v.y - y) < 8); if (!r) m.push(r = { y, n: 0 }); r.n++; } return m.map((v) => v.n).join("+"); });
+      const wmin = async () => page.$$eval("#levels .lvl", (b) => Math.min(...b.map((x) => x.getBoundingClientRect().width)));
       const overlapButtons = async () => page.evaluate(() => {
-        const rs = Array.from(document.querySelectorAll(".lvl")).map((x) => x.getBoundingClientRect());
+        const rs = Array.from(document.querySelectorAll("#levels .lvl")).map((x) => x.getBoundingClientRect());
         const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
         const bad = [];
         for (const id of ["nameBtn", "trophyBtn"]) { const r = document.getElementById(id).getBoundingClientRect(); if (r.width < 48 || r.height < 48) bad.push(id + " small"); for (const c of rs) if (hit(r, c)) bad.push(id + " covers a circle"); }

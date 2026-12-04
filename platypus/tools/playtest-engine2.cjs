@@ -71,7 +71,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // ---- 1. the main screen ----
     await page.evaluate(() => window.__platy.resetProgress());
     await sleep(500); await shot("menu-fresh-1280");
-    let m = await page.evaluate(() => Array.from(document.querySelectorAll(".lvl")).map((b) => { const r = b.getBoundingClientRect(); return { n: +b.dataset.n, cls: b.className, locked: b.classList.contains("locked"), x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; }));
+    let m = await page.evaluate(() => Array.from(document.querySelectorAll("#levels .lvl")).map((b) => { const r = b.getBoundingClientRect(); return { n: +b.dataset.n, cls: b.className, locked: b.classList.contains("locked"), x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; }));
     must(m.length === 11, "11 circles expected, got " + m.length);
     must(!m[0].locked && m.slice(1).every((b) => b.locked), "fresh menu: only level 1 open");
     const want = ["", "blue", "blue", "blue", "white", "green", "green", "green", "red", "red", "gold"];
@@ -85,7 +85,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     for (const [w, h, name] of [[390, 844, "phone-portrait"], [844, 390, "phone-landscape"], [1024, 768, "tablet"]]) {
       await page.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
       await sleep(400); await shot("menu-" + name);
-      m = await page.evaluate(() => Array.from(document.querySelectorAll(".lvl")).map((b) => { const r = b.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), b: Math.round(r.bottom) }; }));
+      m = await page.evaluate(() => Array.from(document.querySelectorAll("#levels .lvl")).map((b) => { const r = b.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), b: Math.round(r.bottom) }; }));
       const rows = {};
       for (const b of m) rows[b.y] = (rows[b.y] || 0) + 1;
       must(m.every((b) => b.x >= 4 && b.x + b.w <= w - 4 && b.y > 30 && b.b < h - 30), name + ": circles off screen " + JSON.stringify(m));

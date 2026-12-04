@@ -22,7 +22,8 @@ export function createUI() {
     combo: $("combo"), comboX: $("comboX"), comboL: $("comboL"), floats: $("floats"), beat: $("beat"), beatHit: $("beatHit"),
     action: $("action"), actionKey: $("actionKey"), actionTxt: $("actionTxt"), tricks: $("tricks"),
     btnSlap: $("btnSlap"), btnHold: $("btnHold"), who: document.querySelector("#bubble .who"),
-    lvl: Array.prototype.slice.call(document.querySelectorAll(".lvl")), trk: [],
+    lvl: Array.prototype.slice.call(document.querySelectorAll("#levels .lvl")), trk: [], // the 17 level circles only (MINIGAMES.md A1)
+    mg: Array.prototype.slice.call(document.querySelectorAll("#mgs .mgc")), scroll: $("menuScroll"), pageMg: $("pageMg"), mgTip: $("mgTip"), mgHint: $("mgHint"),
   };
   const restart = (node, cls) => { node.classList.remove(cls); void node.offsetWidth; node.classList.add(cls); };
 
@@ -94,6 +95,12 @@ export function createUI() {
   function menuGo(n) {
     menuOpen = false;
     el.lvl[n - 1].classList.add("picked");
+    el.start.classList.add("go");
+  }
+  // a minigame circle (MINIGAMES.md A1): the same swell-and-fade
+  function menuGoMg(m) {
+    menuOpen = false;
+    if (el.mg[m - 1]) el.mg[m - 1].classList.add("picked");
     el.start.classList.add("go");
   }
   function hideMenu() {
@@ -338,6 +345,8 @@ export function createUI() {
       if (!sc) for (let i = 0; i < TRICK_SLOTS; i++) { el.trk[i].style.left = ""; el.trk[i].style.top = ""; }
     }
     el.tricks.classList.toggle("on", tricksOn);
+    // o.layout "right": on touch the row wraps inside the right 55 % (never over the move stick; the defense minigames)
+    el.tricks.classList.toggle("right", !!(list && o && o.layout === "right"));
     for (let i = 0; i < TRICK_SLOTS; i++) {
       const t = list && list[i], b = el.trk[i];
       b.className = "trk l" + i + (t ? " on" + (t.enabled === false ? " off" : "") : "");
@@ -442,7 +451,7 @@ export function createUI() {
   };
 
   // ---------- speech bubble ----------
-  const sp = { text: "", shown: 0, pos: 0, typing: false, hold: 0, active: false, blipT: 0, onBlip: null, onTyped: null, onDone: null };
+  const sp = { text: "", shown: 0, pos: 0, typing: false, hold: 0, active: false, passive: false, blipT: 0, onBlip: null, onTyped: null, onDone: null };
   const CPS = 34;
   let spWho = "Wizard Wobble";
 
@@ -453,8 +462,11 @@ export function createUI() {
     sp.shown = 0;
     sp.typing = true;
     sp.active = true;
+    // o.passive (M10's customers): chatter that ends by itself and never swallows the player's next E / action
+    // button / tap (advance() ignores it), with a shorter hold and no "Enter ›" prompt
+    sp.passive = !!(o && o.passive);
     sp.blipT = 0;
-    sp.hold = 1.5 + text.length * 0.04;
+    sp.hold = sp.passive ? 1.1 + text.length * 0.02 : 1.5 + text.length * 0.04;
     sp.onBlip = (o && o.onBlip) || null;
     sp.onTyped = (o && o.onTyped) || null;
     sp.onDone = (o && o.onDone) || null;
@@ -468,7 +480,7 @@ export function createUI() {
     sp.typing = false;
     sp.shown = sp.text.length;
     el.bubbleTxt.textContent = sp.text;
-    el.bubble.classList.add("waiting");
+    if (!sp.passive) el.bubble.classList.add("waiting");
     const f = sp.onTyped;
     sp.onTyped = null;
     if (f) f();
@@ -481,7 +493,7 @@ export function createUI() {
     if (!sp.active) el.bubble.classList.remove("on", "waiting");
   }
   function advance() {
-    if (!sp.active) return false;
+    if (!sp.active || sp.passive) return false;
     if (sp.typing) finishTyping();
     else endLine();
     return true;
@@ -657,7 +669,7 @@ export function createUI() {
   return {
     el, update, fatal, enableTouch, setStick,
     // level select
-    setReady, showMenu, hideMenu, menuGo, setBlack,
+    setReady, showMenu, hideMenu, menuGo, menuGoMg, setBlack,
     onLevel(cb) { levelCb = cb; }, onLocked(cb) { lockedCb = cb; },
     // level 1 presentation
     playIntro, whiteFlash,
@@ -671,6 +683,8 @@ export function createUI() {
     setTricks, setTrickState, flashTrick, setCombo, call, floatText, beat, layoutTricks: layoutScatter,
     showComplete, showVictory, hideVictory,
     get touch() { return touch; },
+    get menuOpen() { return menuOpen; },
+    get ready() { return ready; },
     get tricksOn() { return tricksOn; },
     get actionOn() { return actionLabel !== null; },
   };
@@ -685,6 +699,12 @@ const TAB_COLOR = ["#9aa0ad", "#3c8cff", "#3c8cff", "#3c8cff", "#eef1f8", "#2fb4
   "#ff8fb1", "#18c8d8", "#7f8f3a", "#c9c9d6", "#ffd24a"];
 const TAB_DARK = [false, false, false, false, true, false, false, false, false, false, true, false, false, false, false, false, true, true];
 const TAB_COUNT = TAB_COLOR.length; // one board per level circle (LEVELS4.md A2) + board 18 = "Level 17.5"
+// MINIGAMES.md A5: the ten minigame boards (tab ids 101-110), circle colours, units
+const MG_N = 10;
+const MG_COLOR = ["#7f8f3a", "#2fb466", "#18c8d8", "#8b4dff", "#e8b23a", "#e2463c", "#e2463c", "#e2463c", "#6fbf4a", "#ff8fb1"];
+const MG_DARK = [false, false, false, false, true, false, false, false, false, false];
+const MG_UNIT = ["time", "time", "time", "time", "time", "coins", "coins", "coins", "smacked", "plants"];
+const MG_SHORT = ["Zap the Army", "Platypus World", "Planet + Moon", "Gods & Beasts", "The Universe", "Defend 1–10", "Defend 11–20", "Defend 21–30", "Zombie Smack", "Cursed Garden"];
 const tabName = (n) => (n === 18 ? "17.5" : String(n));
 // the circle badges of LEVELS4.md A2: level -> [ending, class, aria-label]
 const BADGES = { 16: ["secret", "hatOn", "Level 16, secret ending found"], 17: ["won1", "starOn", "Level 17, Level 17.5 award earned"] };
@@ -719,6 +739,7 @@ export function extendMenu(ui, deps) {
   const trophyBtn = mk(start, "button", { id: "trophyBtn", cls: "mbtn", type: "button", "aria-label": "Leaderboards" }, '<span class="ico" aria-hidden="true">&#127942;</span><span class="lab">Leaderboards</span>');
   const nameBtnTxt = nameBtn.querySelector(".nm");
   function refresh() {
+    if (typeof paintMg === "function") { try { paintMg(); } catch (e) { /* not ready yet */ } }
     const n = online.name;
     nameBtnTxt.textContent = n || "Pick a name";
     nameBtn.classList.toggle("empty", !n);
@@ -831,10 +852,23 @@ export function extendMenu(ui, deps) {
   // ---------- the leaderboards ----------
   const boards = mk(document.body, "div", { id: "boards", cls: "modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "boardsTtl" },
     '<div class="mcard"><div class="hd"><h2 id="boardsTtl">LEADERBOARDS</h2><button class="close" type="button" aria-label="Close">&#10005;</button></div>' +
-    '<div class="btabs" role="tablist"></div><div class="bbody" role="tabpanel"></div>' +
+    '<div class="btabs" role="tablist"></div><div class="bmg"><span class="bh">MINIGAMES</span><div class="btabs mgtabs" role="tablist"></div></div><div class="bbody" role="tabpanel"></div>' +
     '<div class="bfoot"><span class="mine"></span><label><input type="checkbox" class="showT"> Show timer in levels</label></div></div>');
   const tabsEl = boards.querySelector(".btabs"), body = boards.querySelector(".bbody"), mine = boards.querySelector(".bfoot .mine"), showT = boards.querySelector(".showT");
-  const tabs = [];
+  const tabs = [], mgTabs = [];
+  const mgTabsEl = boards.querySelector(".mgtabs");
+  for (let m = 1; m <= MG_N; m++) {
+    const b = mk(mgTabsEl, "button", { cls: "btab" + (MG_DARK[m - 1] ? " dk" : ""), type: "button", role: "tab", "aria-label": "Minigame " + m }, "M" + m);
+    b.style.setProperty("--tc", MG_COLOR[m - 1]);
+    b.dataset.n = 100 + m;
+    b.addEventListener("click", () => { click(); showTab(100 + m); });
+    mgTabs.push(b);
+  }
+  const tabEl = (n) => (n > 100 ? mgTabs[n - 101] : tabs[n - 1]);
+  const TAB_IDS = [];
+  for (let n = 1; n <= TAB_COUNT; n++) TAB_IDS.push(n);
+  for (let m = 1; m <= MG_N; m++) TAB_IDS.push(100 + m);
+  const validTab = (n) => (n >= 1 && n <= TAB_COUNT) || (n > 100 && n <= 100 + MG_N);
   for (let n = 1; n <= TAB_COUNT; n++) {
     const b = mk(tabsEl, "button", { cls: "btab" + (TAB_DARK[n - 1] ? " dk" : ""), type: "button", role: "tab", "aria-label": n === 4 ? "Level 4 coins" : "Level " + tabName(n) }, n === 4 ? "&#129689;4" : n === 18 ? "&#127942;17.5" : String(n));
     b.style.setProperty("--tc", TAB_COLOR[n - 1]);
@@ -842,12 +876,16 @@ export function extendMenu(ui, deps) {
     b.addEventListener("click", () => { click(); showTab(n); });
     tabs.push(b);
   }
-  tabsEl.addEventListener("keydown", (e) => {
+  // the arrow keys walk across both rows (levels 1..17.5, then M1..M10)
+  const tabKeys = (e) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     e.preventDefault(); e.stopPropagation();
-    const n = Math.max(1, Math.min(TAB_COUNT, curTab + (e.key === "ArrowRight" ? 1 : -1)));
-    showTab(n); tabs[n - 1].focus();
-  });
+    const i = Math.max(0, TAB_IDS.indexOf(curTab));
+    const n = TAB_IDS[Math.max(0, Math.min(TAB_IDS.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)))];
+    showTab(n); tabEl(n).focus();
+  };
+  tabsEl.addEventListener("keydown", tabKeys);
+  mgTabsEl.addEventListener("keydown", tabKeys);
   boards.querySelector(".close").addEventListener("click", () => { click(); closeBoards(); });
   boards.addEventListener("pointerdown", (e) => { if (e.target === boards) closeBoards(); });
   showT.addEventListener("change", () => { settings.showTimer = !!showT.checked; saveSettings(); });
@@ -855,6 +893,10 @@ export function extendMenu(ui, deps) {
   const cache = Object.create(null);
   let curTab = 1, loadGen = 0, boardsFocusBack = null;
   function myBest(n) {
+    if (n > 100) {
+      const m = n - 100, b = progress.mg ? progress.mg.best(m) : 0;
+      return b ? "Your best: " + mgValue(m, b, true) : "Your best: not finished yet";
+    }
     if (n === 4) {
       const a = progress.l4bestCoins, h = progress.l4bestHardCoins;
       if (!a && !h) return "Your best: no show yet";
@@ -870,6 +912,7 @@ export function extendMenu(ui, deps) {
   }
   function rankDisc(r) { return '<span class="rk' + (r <= 3 ? " g" + r : "") + '">' + r + "</span>"; }
   function renderRows(n, d) {
+    if (n > 100) return renderMgRows(n - 100, d);
     const coinsTab = n === 4;
     const myName = (online.name || "").toLowerCase();
     if (!d.rows.length) return '<div class="bnote">' + PLATY_SVG + "<b>" + (coinsTab ? "No shows yet" : "No times yet") + "</b>Be the first!</div>";
@@ -889,12 +932,12 @@ export function extendMenu(ui, deps) {
   }
   async function showTab(n) {
     curTab = n;
-    for (const t of tabs) { const on = +t.dataset.n === n; t.classList.toggle("on", on); t.setAttribute("aria-selected", on ? "true" : "false"); }
-    try { tabs[n - 1].scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) { /* ignore */ }
+    for (const t of tabs.concat(mgTabs)) { const on = +t.dataset.n === n; t.classList.toggle("on", on); t.setAttribute("aria-selected", on ? "true" : "false"); }
+    try { tabEl(n).scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) { /* ignore */ }
     mine.textContent = myBest(n);
-    const title = '<div class="btitle">' + (n === 4 ? "Level 4: most coins in one show" : n === 16 ? "Level 16: fastest times (normal ending)"
+    const title = '<div class="btitle">' + (n > 100 ? mgBoardTitle(n - 100) : n === 4 ? "Level 4: most coins in one show" : n === 16 ? "Level 16: fastest times (normal ending)"
       : n === 17 ? "Level 17: fastest times (THE END)" : n === 18 ? "Level 17.5: fastest times (beat yourself, the secret way)" : "Level " + n + ": fastest times") + "</div>";
-    if (!online.enabled) {
+    if (n > 100 ? !online.mgBoardsOn : !online.enabled) {
       body.innerHTML = title + '<div class="bnote off">' + PLATY_SVG + "<b>Leaderboards coming soon</b>Your own best is saved below.</div>";
       return;
     }
@@ -902,7 +945,7 @@ export function extendMenu(ui, deps) {
     if (c && performance.now() - c.t < 60000) { body.innerHTML = title + renderRows(n, c.d); return; }
     const g = ++loadGen;
     body.innerHTML = title + skeleton();
-    const d = n === 4 ? await online.topCoins() : await online.topTimes(n);
+    const d = n > 100 ? await online.topMg(n - 100) : n === 4 ? await online.topCoins() : await online.topTimes(n);
     if (g !== loadGen || !boards.classList.contains("on")) return;
     if (!d.ok) {
       body.innerHTML = title + '<div class="bnote err">' + PLATY_SVG + "<b>Couldn&#39;t load - try again</b>Check the internet connection.<br><button class=\"bbtn retry\" type=\"button\">Try again</button></div>";
@@ -917,8 +960,8 @@ export function extendMenu(ui, deps) {
     boardsFocusBack = document.activeElement;
     showT.checked = settings.showTimer;
     boards.classList.add("on");
-    showTab(n >= 1 && n <= TAB_COUNT ? n : curTab || 1);
-    setTimeout(() => { try { tabs[curTab - 1].focus(); } catch (e) { /* ignore */ } }, 30);
+    showTab(validTab(n) ? n : curTab || 1);
+    setTimeout(() => { try { tabEl(curTab).focus(); } catch (e) { /* ignore */ } }, 30);
   }
   function closeBoards() {
     if (!boards.classList.contains("on")) return;
@@ -996,6 +1039,18 @@ export function extendMenu(ui, deps) {
   let result = null, cardT = 0;
   function resultHtml(r) {
     let h = "";
+    if (r.mg) {
+      // MINIGAMES.md A5: the value with its unit ("TIME 4:12.30", "12,450 COINS", "287 SMACKED", "37 PLANTS")
+      h += '<div class="tm">' + mgValue(r.mg, r.value) + "</div>";
+      if (r.practice) h += '<div class="prac">(practice - not saved)</div>';
+      else {
+        if (r.pb) h += '<div class="pb">NEW BEST!</div>';
+        if (r.rank === undefined) h += '<div class="wr"><span class="spin"></span></div>';
+        else if (r.rank) h += '<div class="wr">#' + r.rank + " in the world</div>";
+      }
+      if (online.mgBoardsOn && !r.practice && !r.noBoard) h += '<button class="lnk" type="button">See leaderboard</button>';
+      return h;
+    }
     // LEVELS4.md A3: a secret ending shows that instead of the time; level 17 shows THE END over a dim time
     if (r.ending === "secret") {
       return h + '<div class="tm sec">Secret ending found!</div>'; // (never on the boards, so no practice note)
@@ -1036,19 +1091,284 @@ export function extendMenu(ui, deps) {
   function patchRunResult(p) { if (!result) return; for (const k in p) result[k] = p[k]; paintResult(); }
   function showRunCard(on, secs) {
     if (on && result) {
-      runCardTtl.textContent = "LEVEL " + (result.board === 18 ? "17.5" : result.level) + (result.l4 && result.hard ? " HARD" : result.ending === "secret" ? " SECRET ENDING" : "");
+      runCardTtl.textContent = result.mg ? "MINIGAME " + result.mg : "LEVEL " + (result.board === 18 ? "17.5" : result.level) + (result.l4 && result.hard ? " HARD" : result.ending === "secret" ? " SECRET ENDING" : "");
       runCard.classList.add("on");
       cardT = secs || 10;
+      placeRunCard(); setTimeout(placeRunCard, 700); // (again once the menu has settled)
     } else { runCard.classList.remove("on"); cardT = 0; }
   }
+  // The card's home is low in the middle. Back from a minigame the menu is scrolled to the MINIGAMES section and row 2
+  // sits right there: the card covered the circle that had just unlocked (M7 after M6) and ate its clicks. If the card
+  // covers any circle on screen, move it up under the fixed buttons when that covers fewer (re-checked on scroll).
+  function placeRunCard() {
+    if (!runCard.classList.contains("on")) return;
+    let band = 0;
+    for (const e of document.querySelectorAll("#saveRow .mbtn, #nameBtn, #trophyBtn, #back")) { const r = e.getBoundingClientRect(); if (r.width && r.top < innerHeight * 0.3) band = Math.max(band, r.bottom); }
+    const hits = () => {
+      const r = runCard.getBoundingClientRect();
+      let n = 0;
+      for (const c of document.querySelectorAll("#mgs .mgc, #levels .lvl")) {
+        const b = c.getBoundingClientRect();
+        if (!b.width || b.top < band || b.top > innerHeight) continue; // (circles dimmed under the fixed buttons do not count)
+        if (r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top) n++;
+      }
+      return n;
+    };
+    runCard.classList.remove("top"); runCard.style.top = "";
+    const low = hits();
+    if (!low) return;
+    runCard.style.top = Math.round(band + 10) + "px";
+    runCard.classList.add("top");
+    if (hits() >= low) {
+      // no room anywhere (compact landscape phones): keep it low, but make it short-lived and closable with one tap
+      runCard.classList.remove("top"); runCard.style.top = "";
+      if (cardT > 4) cardT = 4;
+    }
+  }
+  // a tap on the card itself (not its leaderboard link) closes it, so a covered circle is one tap away
+  runCard.addEventListener("click", (e) => { if (!e.target.closest(".lnk")) { e.stopPropagation(); showRunCard(false); } });
+  { const sc = document.getElementById("menuScroll"); if (sc) sc.addEventListener("scroll", placeRunCard, { passive: true }); addEventListener("resize", placeRunCard); }
   const update0 = ui.update;
   ui.update = (dt) => {
     update0(dt);
     if (cardT > 0) { cardT -= dt; if (cardT <= 0) runCard.classList.remove("on"); }
   };
 
+
+  // =================================================================================== MINIGAMES (MINIGAMES.md A1 / A2)
+  const fmtInt = (v) => String(Math.max(0, Math.floor(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  // the board value with its unit; lower = "287 smacked" (the "Your best" line), else "287 SMACKED" (cards)
+  function mgValue(m, v, lower) {
+    const u = MG_UNIT[m - 1];
+    if (u === "time") return (lower ? "" : "TIME ") + formatMs(v);
+    const t = fmtInt(v) + " " + (Math.floor(v) === 1 && u !== "smacked" ? u.slice(0, -1) : u).toUpperCase();
+    return lower ? t.toLowerCase() : t;
+  }
+  function mgBoardTitle(m) {
+    return m <= 5 ? "Minigame " + m + ": fastest times" : m <= 8 ? "Minigame " + m + ": most coins when you won"
+      : m === 9 ? "Minigame 9: most platypusses smacked" : "Minigame 10: most plants when you bought your win";
+  }
+  function renderMgRows(m, d) {
+    const u = MG_UNIT[m - 1], time = u === "time";
+    const cell = (v) => (time ? formatMs(v) : fmtInt(v));
+    const myName = (online.name || "").toLowerCase();
+    if (!d.rows || !d.rows.length) return '<div class="bnote">' + PLATY_SVG + "<b>" + (time ? "No times yet" : "No scores yet") + "</b>Be the first!</div>";
+    let h = '<table class="btable"><thead><tr><th>#</th><th>NAME</th><th class="r">' + u.toUpperCase() + "</th></tr></thead><tbody>";
+    let meShown = false;
+    for (const r of d.rows) {
+      const isMe = !!myName && r.name.toLowerCase() === myName;
+      if (isMe) meShown = true;
+      h += "<tr" + (isMe ? ' class="me"' : "") + "><td>" + rankDisc(r.rank) + '</td><td class="nm">' + esc(r.name) + (isMe ? " (you)" : "") + '</td><td class="r">' + cell(r.value) + "</td></tr>";
+    }
+    if (d.me && !meShown) h += '<tr class="me pin"><td>' + rankDisc(d.me.rank) + '</td><td class="nm">You</td><td class="r">' + cell(d.me.value) + "</td></tr>";
+    return h + "</tbody></table>";
+  }
+
+  const scroller = ui.el.scroll, pageMg = ui.el.pageMg, mgTip = ui.el.mgTip, hintBtn = ui.el.mgHint, mgEls = ui.el.mg;
+  const hintT = hintBtn ? hintBtn.querySelector(".t") : null;
+  const pmg = () => progress.mg || null;
+  let mgCb = null, mgLockedCb = null, mgHoldN = 0, mgTipHold = 0, mgGen = 0, hintUp = null, hintRaf = false, scDim = null;
+  const mgOff = () => { const g = pmg(); return !g || g.released === 0; };
+  function lockedWhy(m) {
+    const g = pmg();
+    if (!g || !g.isReleased(m)) return "Coming soon";
+    if (m === 1) return progress.hasEnding(17, "won1") && !progress.hasEnding(17, "lost1") ? "Beat Level 17 the normal way" : "Beat Level 17";
+    return "Beat Mini " + (m - 1);
+  }
+  function lockedTip(m) {
+    const g = pmg();
+    if (!g || !g.isReleased(m)) return "Minigame " + m + " is coming soon";
+    if (m === 1) return "Finish Level 17 the normal way (lose to yourself, THE END) to unlock Minigame 1";
+    return "Beat Minigame " + (m - 1) + " to unlock Minigame " + m;
+  }
+  function defaultTip(st) {
+    if (!st.unlocked[0] && !st.beaten.some(Boolean)) {
+      return progress.hasEnding(17, "won1") && !progress.hasEnding(17, "lost1")
+        ? "Beat Level 17 the normal way (lose to yourself) to unlock the minigames" : "Beat Level 17 to unlock the minigames";
+    }
+    return ui.touch ? "tap a minigame" : "click a minigame";
+  }
+  // state from progress.mg; a circle held for its unlock animation (mgHoldN) still shows locked
+  function paintMg() {
+    const g = pmg();
+    if (!g || !mgEls.length) return;
+    const off = mgOff();
+    if (pageMg) pageMg.classList.toggle("off", off);
+    const st = g.state();
+    let anyNew = false;
+    for (let i = 0; i < mgEls.length; i++) {
+      const b = mgEls[i], m = i + 1;
+      const held = mgHoldN === m;
+      const open = st.unlocked[i] && !held;
+      b.disabled = !ui.ready || off;
+      b.classList.toggle("locked", !open);
+      b.classList.toggle("beaten", !!st.beaten[i]);
+      const isNew = open && st.isNew[i];
+      if (isNew) anyNew = true;
+      b.classList.toggle("isnew", isNew);
+      const why = open ? MG_SHORT[i] : lockedWhy(m);
+      const w = b.querySelector(".why");
+      if (w && w.textContent !== why) w.textContent = why;
+      b.setAttribute("aria-label", "Minigame " + m + (open ? ", " + MG_SHORT[i] + (st.beaten[i] ? ", beaten" : "") : ", locked: " + (m === 1 ? lockedTip(1).toLowerCase() : "beat minigame " + (m - 1) + " first")));
+    }
+    if (hintBtn) { hintBtn.classList.toggle("off", off); hintBtn.classList.toggle("new", anyNew); }
+    if (mgTip && performance.now() > mgTipHold) mgTip.textContent = defaultTip(st);
+  }
+  function tipFor(text, secs) { if (!mgTip) return; mgTip.textContent = text; mgTipHold = performance.now() + (secs || 4) * 1000; }
+  for (const b of mgEls) {
+    b.addEventListener("click", () => {
+      const m = +b.dataset.m, g = pmg();
+      if (!g || b.disabled || !ui.menuOpen) return;
+      if (!g.isUnlocked(m) || !g.isReleased(m)) {
+        b.classList.remove("nope"); void b.offsetWidth; b.classList.add("nope");
+        tipFor(lockedTip(m), 5);
+        if (mgLockedCb) mgLockedCb(m);
+        return;
+      }
+      if (mgHoldN === m) { mgHoldN = 0; mgGen++; b.classList.remove("unlocking"); }
+      g.announce(m);
+      if (mgCb) mgCb(m);
+    });
+  }
+
+  // ---- scrolling: the hint pill, closing the floating pickers, "seen" for the NEW announce ----
+  function updHint() {
+    hintRaf = false;
+    // scrolled away from the top: dim what slides under the fixed buttons (index.html #menuScroll.sc)
+    const dim = !!scroller && scroller.scrollTop > 4;
+    if (dim !== scDim) { scDim = dim; scroller.classList.toggle("sc", dim); }
+    if (!pageMg || !hintBtn) return;
+    const r = pageMg.getBoundingClientRect();
+    const up = r.top < window.innerHeight * 0.6;
+    if (up !== hintUp) {
+      hintUp = up;
+      hintBtn.classList.toggle("up", up);
+      if (hintT) hintT.textContent = up ? "LEVELS" : "MINIGAMES";
+      hintBtn.setAttribute("aria-label", up ? "Scroll back up to the levels" : "Scroll to the minigames");
+    }
+    // the player has seen the section: every open minigame counts as announced (no animation needed later)
+    if (up && ui.menuOpen && !mgHoldN) { const g = pmg(); if (g) for (let m = 1; m <= MG_N; m++) if (g.isUnlocked(m) && !g.announced(m)) g.announce(m); }
+  }
+  const pickerClosers = [];
+  if (scroller) {
+    scroller.addEventListener("scroll", () => {
+      if (pick.classList.contains("on")) closePick();
+      for (const f of pickerClosers) { try { f(); } catch (e) { /* ignore */ } }
+      if (!hintRaf) { hintRaf = true; requestAnimationFrame(updHint); }
+    }, { passive: true });
+  }
+  window.addEventListener("resize", () => { if (!hintRaf) { hintRaf = true; requestAnimationFrame(updHint); } });
+  const maxScroll = () => (scroller ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : 0);
+  function scrollToMg(smooth) {
+    if (!scroller || !pageMg) return;
+    const top = Math.min(maxScroll(), Math.max(0, pageMg.offsetTop - (window.innerHeight <= 430 ? 56 : 96)));
+    scroller.scrollTo({ top, behavior: smooth ? "smooth" : "instant" });
+  }
+  function scrollTopNow(smooth) { if (scroller) scroller.scrollTo({ top: 0, behavior: smooth ? "smooth" : "instant" }); }
+  function centreOn(b) {
+    if (!scroller || !b) return;
+    const r = b.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
+    const top = Math.min(maxScroll(), Math.max(0, scroller.scrollTop + (r.top - sr.top) + r.height / 2 - sr.height / 2));
+    scroller.scrollTo({ top, behavior: "smooth" });
+  }
+  if (hintBtn) {
+    hintBtn.addEventListener("click", (e) => {
+      e.stopPropagation(); click();
+      if (hintUp) scrollTopNow(true); else scrollToMg(true);
+    });
+  }
+
+  // ---- keyboard scrolling (only while the menu is up and nothing sits on top of it) ----
+  const circleShown = (b) => !!b && b.offsetParent !== null && !b.disabled;
+  window.addEventListener("keydown", (e) => {
+    if (!scroller || !ui.menuOpen || start.classList.contains("hidden") || start.classList.contains("go")) return;
+    if (document.querySelector(".modal.on") || pick.classList.contains("on")) return;
+    const rp = document.getElementById("resumePick");
+    if (rp && rp.classList.contains("on")) return;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    const onBtn = !!(t && t.closest && t.closest("button"));
+    const page = scroller.clientHeight * 0.85;
+    let dy = null;
+    const k = e.key;
+    if (k === "ArrowDown") dy = 90;
+    else if (k === "ArrowUp") dy = -90;
+    else if (k === "PageDown") dy = page;
+    else if (k === "PageUp") dy = -page;
+    else if ((k === " " || k === "Spacebar") && !onBtn) dy = e.shiftKey ? -page : page;
+    else if (k === "Home" && !onBtn) { e.preventDefault(); scrollTopNow(true); return; }
+    else if (k === "End" && !onBtn) { e.preventDefault(); scroller.scrollTo({ top: maxScroll(), behavior: "smooth" }); return; }
+    else if (k === "Home" || k === "End") { e.preventDefault(); if (k === "Home") scrollTopNow(true); else scroller.scrollTo({ top: maxScroll(), behavior: "smooth" }); return; }
+    else if ((k === "ArrowRight" || k === "ArrowLeft") && t && t.classList && t.classList.contains("lvl")) {
+      const list = ui.el.lvl.concat(mgEls).filter(circleShown);
+      const i = list.indexOf(t);
+      if (i < 0) return;
+      e.preventDefault();
+      const nb = list[Math.max(0, Math.min(list.length - 1, i + (k === "ArrowRight" ? 1 : -1)))];
+      try { nb.focus(); } catch (err) { /* ignore */ }
+      return;
+    } else return;
+    e.preventDefault();
+    scroller.scrollBy({ top: dy, behavior: "smooth" });
+  });
+
+  // ---- the unlock animation on a minigame circle (after a win, or the first lost1 ending) ----
+  // o: { mgUnlock: n, mgDelay: s (0), mgTip: text, onUnlock(n) }
+  function modalUp() {
+    if (document.querySelector(".modal.on") || pick.classList.contains("on")) return true;
+    const rp = document.getElementById("resumePick");
+    return !!(rp && rp.classList.contains("on"));
+  }
+  function playMgUnlock(n, o) {
+    const gen = ++mgGen, b = mgEls[n - 1];
+    if (!b) { mgHoldN = 0; return; }
+    const delay = Math.max(0, +(o && o.mgDelay) || 0);
+    const alive = () => gen === mgGen && ui.menuOpen && mgHoldN === n;
+    const begin = () => {
+      if (!alive()) return;
+      // never animate behind a dialog, never steal its focus: wait until it is closed
+      if (modalUp()) { ui.after(0.3, begin); return; }
+      if (delay > 0) scrollToMg(true);
+      ui.after(0.3, () => { if (alive()) centreOn(b); });
+      ui.after(1.1, () => {
+        if (!alive()) return;
+        mgHoldN = 0;
+        b.classList.remove("locked");
+        b.classList.add("unlocking");
+        const g = pmg(); if (g) g.announce(n);
+        if (o && o.onUnlock) { try { o.onUnlock(n); } catch (e) { /* ignore */ } }
+        tipFor(o && o.mgTip ? o.mgTip : "Minigame " + n + " unlocked!", 5);
+        paintMg();
+        b.classList.add("unlocking");
+      });
+      ui.after(2.8, () => { if (gen === mgGen) b.classList.remove("unlocking"); });
+    };
+    if (delay > 0) ui.after(delay, begin); else begin();
+  }
+
+  const setReady0 = ui.setReady;
+  ui.setReady = () => { setReady0(); paintMg(); updHint(); };
+  const showMenu1 = ui.showMenu;
+  ui.showMenu = (p, o) => {
+    const fromLevel = start.classList.contains("hidden") || start.classList.contains("go");
+    mgGen++;
+    const g = pmg();
+    const want = (o && o.mgUnlock) | 0;
+    mgHoldN = want && g && g.isUnlocked(want) ? want : 0;
+    for (const b of mgEls) b.classList.remove("picked", "nope", "unlocking");
+    showMenu1(p, o);
+    paintMg();
+    if (o && o.toMg) scrollToMg(false);
+    else if (fromLevel) scrollTopNow(false);
+    hintUp = null; updHint();
+    if (mgHoldN) playMgUnlock(mgHoldN, o);
+  };
+  // pickers made elsewhere (saveui's CONTINUE / START OVER) register here to close when the menu scrolls
+  function onMenuScroll(f) { if (typeof f === "function") pickerClosers.push(f); }
+
   refresh();
   Object.assign(ui, {
+    onMinigame(cb) { mgCb = cb; }, onMgLocked(cb) { mgLockedCb = cb; }, paintMg, scrollToMg, onMenuScroll, mgBoardTitle, mgValue,
     openNameDialog, closeNameDialog: () => closeName(null), openBoards, closeBoards, invalidateBoards: invalidate, chooseL4, closePick,
     setRunClock, showRunClock, setRunResult, patchRunResult, showRunCard, refreshMenu: refresh, settings,
   });

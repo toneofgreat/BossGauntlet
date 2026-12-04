@@ -37,6 +37,29 @@ const LOADERS = [
   () => import("./levels/level16.js"),
   () => import("./levels/level17.js"),
 ];
+// MINIGAMES.md A4: the ten minigames (src/minigames/mgN.js, the level contract). A minigame runs under the id
+// MG_BASE + m (activeN, the run timer, the result board), so nothing indexed by a level number ever sees it.
+const MG_LOADERS = [
+  () => import("./minigames/mg1.js"),
+  () => import("./minigames/mg2.js"),
+  () => import("./minigames/mg3.js"),
+  () => import("./minigames/mg4.js"),
+  () => import("./minigames/mg5.js"),
+  () => import("./minigames/mg6.js"),
+  () => import("./minigames/mg7.js"),
+  () => import("./minigames/mg8.js"),
+  () => import("./minigames/mg9.js"),
+  () => import("./minigames/mg10.js"),
+];
+const MG_BASE = 100, MG_COUNT = MG_LOADERS.length;
+// TEST ONLY (tools/playtest-mgengine.cjs): __platy.mg.useStubs() swaps every minigame for the mgstub.js stand-in
+// (E = WIN) so the engine loop can be tested without playing the real games. Never on platyfy.com.
+const MG_STUB_BOARD = ["time", "time", "time", "time", "time", "coins", "coins", "coins", "smacked", "plants"];
+let mgUseStubs = false;
+const mgLoad = (m) => (mgUseStubs
+  ? import("./minigames/mgstub.js").then((S) => { const meta = { n: m, title: "TEST MINIGAME " + m, kicker: "MINIGAME " + m, board: MG_STUB_BOARD[m - 1] }; return { meta, createLevel: (c) => S.createMgStub(c, meta) }; })
+  : MG_LOADERS[m - 1]());
+const isMg = (id) => id > MG_BASE;
 
 const TAU = Math.PI * 2;
 const wrap = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
@@ -282,6 +305,10 @@ function boot() {
   let active = null, activeN = 0;
   const levels = new Array(LEVEL_COUNT).fill(null);
   const mods = new Array(LEVEL_COUNT).fill(null);
+  const mgLevels = new Array(MG_COUNT).fill(null);
+  const mgMods = new Array(MG_COUNT).fill(null);
+  let mgScore = null; // the run's board value for M6-M10 (ctx.mg.setScore)
+  let pointerMode = null; // ctx.setPointerMode: "tap" | null
   const sharedPool = Object.create(null);
   let muted = false;
   let sinceEnter = 0;
@@ -404,8 +431,8 @@ function boot() {
     music,
     // the speedrun clock (src/runtimer.js) and the online services (src/online.js); see LEVELS3.md A2 / A4
     runTimer, online,
-    // options the level was started with: { hard } (Level 4 hard mode)
-    levelOpts: { hard: false },
+    // options the level was started with: { hard } (Level 4 hard mode); minigames: { mg: m, cont: null | { wave } }
+    levelOpts: { hard: false, mg: 0, cont: null },
     input: {
       // is this action's key / button down right now ("jump", "interact", "primary", "secondary", "tailSlap", "hold", "trick1".."trick4")
       held: (name) => !!held[name],
@@ -414,6 +441,43 @@ function boot() {
       get y() { return clamp((keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + inp.sy, -1, 1); },
     },
   };
+
+  // ---- MINIGAMES.md A4: ctx additions (all inert in a story level) ----
+  ctx.mg = {
+    get n() { return isMg(activeN) ? activeN - MG_BASE : 0; },
+    armory: progress.mg.armory,
+    // the run's board value for M6-M10 (coins / smacked / plants): call BEFORE the end card
+    setScore(v) { if (!isMg(activeN)) return; v = Math.max(0, Math.round(+v || 0)); mgScore = v; },
+    get score() { return mgScore; },
+    get best() { return isMg(activeN) ? progress.mg.best(activeN - MG_BASE) : 0; },
+    // after a game over: the clock back to 0 and a fresh online run (the level resets itself)
+    retry() {
+      if (!isMg(activeN) || mode !== "level") return;
+      const m = activeN - MG_BASE;
+      if (runTimer.running) runTimer.restart();
+      mgScore = null;
+      online.startMg(m);
+    },
+  };
+  // "tap": every pointerdown on the canvas goes to active.onTap(x, y, pointerType) and nothing else (M9, M10)
+  ctx.setPointerMode = (m) => { pointerMode = m === "tap" ? "tap" : null; if (pointerMode) { stickId = -1; inp.sx = inp.sy = 0; homeStick(); } };
+  // the camera ray through a screen point (CSS px) meets the plane n.p = c -> out { x, y, z }; false when parallel / behind
+  const sRay = { o: new THREE.Vector3(), n: new THREE.Vector3() };
+  ctx.screenToPlane = (sx, sy, nx, ny, nz, c, out) => {
+    ndc.set((sx / window.innerWidth) * 2 - 1, -(sy / window.innerHeight) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const o = raycaster.ray.origin, d = raycaster.ray.direction;
+    sRay.n.set(nx, ny, nz);
+    const den = sRay.n.dot(d);
+    if (Math.abs(den) < 1e-6) return false;
+    const t = (c - sRay.n.dot(o)) / den;
+    if (!(t >= 0)) return false;
+    out.x = o.x + d.x * t; out.y = o.y + d.y * t; out.z = o.z + d.z * t;
+    return true;
+  };
+  Object.defineProperty(ctx, "paused", { get: () => mgPausedNow, enumerable: true });
+  // while a minigame is paused, a level asking for another time scale gets it when the pause ends
+  ctx.setTimeScale = (sc, ramp) => { if (mgPausedNow) { mgSavedScale = clamp(sc, 0, 2); return; } setTimeScale(sc, ramp); };
 
   // ---- input ----
   const keys = Object.create(null);
@@ -493,11 +557,28 @@ function boot() {
     if (kind === "hidden") { if (on === pauseHidden) return; pauseHidden = on; } else { if (on === pauseBlur) return; pauseBlur = on; }
     if (on) runTimer.pause(); else runTimer.resume();
   }
-  window.addEventListener("blur", () => { releaseInput(); setRunPause("blur", true); });
+  // MINIGAMES.md A4: a minigame PAUSES on blur / a hidden tab (a card: any key or tap goes on) and while the leave
+  // dialog is open: time scale 0 + the run clock paused. Story levels keep the behaviour above exactly.
+  let mgPauseCard = false, mgPauseLeave = false, mgPausedNow = false, mgSavedScale = 1;
+  function applyMgPause() {
+    const want = mode === "level" && isMg(activeN) && (mgPauseCard || mgPauseLeave);
+    if (want === mgPausedNow) return;
+    mgPausedNow = want;
+    if (want) { mgSavedScale = tsTo; setTimeScale(0, 0); runTimer.pause(); }
+    else { setTimeScale(mgSavedScale, 0); runTimer.resume(); }
+  }
+  function mgPauseCardOn() {
+    if (mode !== "level" || !isMg(activeN) || mgPauseCard || wonN === activeN || ui.gameOverOpen) return;
+    mgPauseCard = true;
+    applyMgPause();
+    ui.showPause(true, () => { mgPauseCard = false; applyMgPause(); gesture(); });
+  }
+  function mgPauseReset() { mgPauseCard = mgPauseLeave = false; mgPausedNow = false; ui.showPause(false); }
+  window.addEventListener("blur", () => { releaseInput(); setRunPause("blur", true); mgPauseCardOn(); });
   window.addEventListener("focus", () => setRunPause("blur", false));
   document.addEventListener("visibilitychange", () => {
     audio.setListenerMuted(document.hidden || muted);
-    if (document.hidden) releaseInput();
+    if (document.hidden) { releaseInput(); mgPauseCardOn(); }
     setRunPause("hidden", !!document.hidden);
   });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -509,6 +590,13 @@ function boot() {
   }
   canvas.addEventListener("pointerdown", (e) => {
     gesture();
+    // tap mode (ctx.setPointerMode("tap")): the level gets the tap and nothing else happens (no stick, orbit, primary)
+    if (pointerMode === "tap" && running) {
+      if (e.pointerType === "touch") ui.enableTouch();
+      if (e.pointerType !== "touch" && e.button !== 0) return;
+      if (mode === "level" && active && active.onTap) { try { active.onTap(e.clientX, e.clientY, e.pointerType); } catch (err) { console.error(err); } }
+      return;
+    }
     if (e.pointerType === "touch") {
       ui.enableTouch();
       if (!running) return;
@@ -548,6 +636,7 @@ function boot() {
       }
     } else {
       mouseX = io.mouseX = e.clientX; mouseY = io.mouseY = e.clientY; pickDirty = true; io.mouseT = time.real;
+      if (pointerMode === "tap" && running) { if (mode === "level" && active && active.onPointerMove) active.onPointerMove(e.clientX, e.clientY); return; }
       // a second mouse button pressed while one is held arrives as a pointermove (button 0 / 2), not a pointerdown
       if (running) {
         if (e.button === 0) act("primary");
@@ -644,15 +733,28 @@ function boot() {
   function closeLeave() {
     if (!leaveOpen()) return;
     leaveDlg.classList.remove("on"); leaveOpenT = -1;
+    if (mgPauseLeave) { mgPauseLeave = false; applyMgPause(); }
     try { canvas.focus && canvas.focus(); } catch (e) { /* ignore */ }
   }
   function openLeave() {
     if (leaveOpen()) return;
     releaseInput();
     const c = progress.current, kept = !!c && c.lv === activeN && !NO_RESUME[activeN];
-    leaveDlg.querySelector(".sub").textContent = kept
-      ? "You go back to the level circles. Your place is kept: tap this level again and press CONTINUE."
-      : "You go back to the level circles. You can play this level again any time.";
+    if (isMg(activeN)) {
+      const m = activeN - MG_BASE, run = progress.mg.armory.run;
+      leaveDlg.querySelector("h2").textContent = "LEAVE THIS MINIGAME?";
+      leaveGo.textContent = "Leave minigame";
+      leaveDlg.querySelector(".sub").textContent = m >= 6 && m <= 8 && run && run.m === m
+        ? "Your coins and weapons are saved. Tap this minigame again and press CONTINUE to go on from wave " + (run.w + 1) + "."
+        : "You go back to the minigames.";
+      mgPauseLeave = true; applyMgPause();
+    } else {
+      leaveDlg.querySelector("h2").textContent = "LEAVE THIS LEVEL?";
+      leaveGo.textContent = "Leave level";
+      leaveDlg.querySelector(".sub").textContent = kept
+        ? "You go back to the level circles. Your place is kept: tap this level again and press CONTINUE."
+        : "You go back to the level circles. You can play this level again any time.";
+    }
     leaveOpenT = performance.now();
     leaveGo.disabled = true;
     setTimeout(() => { leaveGo.disabled = false; }, 700);
@@ -682,7 +784,7 @@ function boot() {
     if (wasCine && !cine) menuQuietUntil = time.real + 2;
     wasCine = cine;
     // (wonN: the level's ending has started - it is already saved as beaten; leaving now would only skip the card)
-    const hide = mode !== "level" || cine || cinema.faded > 0.02 || ui.el.victory.classList.contains("on") || time.real < menuQuietUntil || checkpointBusy() || wonN === activeN;
+    const hide = mode !== "level" || cine || cinema.faded > 0.02 || ui.el.victory.classList.contains("on") || time.real < menuQuietUntil || checkpointBusy() || wonN === activeN || ui.gameOverOpen || ui.pauseOpen;
     if (hide !== menuHidden) { menuHidden = hide; document.body.classList.toggle("nomenu", hide); }
     if (hide && leaveOpen()) closeLeave();
   }
@@ -1004,10 +1106,13 @@ function boot() {
     svc.update(dt, raw);
     // safety net: the player is in control, no cutscene is playing, yet the screen has stayed black (a fade or a
     // shut eye left over from an interrupted / skipped cutscene) -> lift it, so no level can ever be played blind
-    if (mode === "level" && player.enabled && !cinema.playing && !(ctx.checkpoint && ctx.checkpoint.respawning) &&
+    // (minigames: whenever one runs - M5, M9 and the shop keep the player disabled)
+    if (mode === "level" && (player.enabled || isMg(activeN)) && !cinema.playing && !(ctx.checkpoint && ctx.checkpoint.respawning) &&
         (cinema.faded > 0.9 || (cinema.eye.active && cinema.eye.openness < 0.1))) {
       blindT += raw;
-      if (blindT > 2.5) {
+      // (a title / end card is black on purpose for ~4-6 s: lifting it at 2.5 s put the card's white text on the
+      // bright world - every minigame's end card. 12 s still rescues a card whose cb never came.)
+      if (blindT > (cinema.carding ? 12 : 2.5)) {
         blindT = 0;
         if (cinema.eye.active && cinema.eye.openness < 0.1) cinema.eye.clear();
         if (cinema.faded > 0.9) cinema.fade("clear", 0.6);
@@ -1057,6 +1162,7 @@ function boot() {
     mode = "menu";
     active = null; activeN = 0;
     pending = null; spotManual = false;
+    pointerMode = null; mgPauseReset(); mgScore = null; ctx.levelOpts.mg = 0; ctx.levelOpts.cont = null;
     timerGen++; timers.length = 0;
     colliders.length = 0;
     pick.clear();
@@ -1081,7 +1187,7 @@ function boot() {
   let runBegan = false, resultOnCard = false, deferredSubmit = null, runResult = null;
   function submitRun(r) {
     const go = () => {
-      const p = r.l4 ? online.submitCoins(r.coins, r.hard) : online.submitTime(r.level, r.ms, r.board);
+      const p = r.mg ? online.submitMg(r.mg, r.value) : r.l4 ? online.submitCoins(r.coins, r.hard) : online.submitTime(r.level, r.ms, r.board);
       return p.then((a) => {
         if (a.ok) { ui.invalidateBoards(r.board || r.level); ui.patchRunResult({ rank: a.rank || 0 }); return; }
         if (a.reason === "noname") { deferredSubmit = go; return; }
@@ -1096,6 +1202,7 @@ function boot() {
   function finishRun() {
     if (!runTimer.running || (mode !== "level" && mode !== "leaving") || runTimer.level !== activeN) return;
     const n = activeN, ms = runTimer.stop(), practice = runTimer.assisted, hard = runTimer.hard;
+    if (isMg(n)) { finishMgRun(n - MG_BASE, ms, practice); return; }
     const live = online.enabled && !practice && online.hasRun(n);
     let r;
     if (n === 4) {
@@ -1120,6 +1227,19 @@ function boot() {
     if (r.hardUnlocked) { setTimeout(() => { if (music.stinger) music.stinger("discover"); (audio.levelUnlock || audio.objective).call(audio); }, 1400); }
     if (live && !r.noBoard) submitRun(r);
   }
+  // MINIGAMES.md A5: M1-M5 = the run time (lower better); M6-M10 = ctx.mg.setScore (0 / never set = not submitted)
+  function finishMgRun(m, ms, practice) {
+    const low = progress.mg.lowerIsBetter(m);
+    const value = low ? ms : mgScore === null ? 0 : mgScore;
+    const unit = m <= 5 ? "time" : m <= 8 ? "coins" : m === 9 ? "smacked" : "plants";
+    const pb = !practice && value > 0 && progress.mg.setBest(m, value);
+    const live = online.mgBoardsOn && !practice && online.hasMgRun(m) && (low || mgScore !== null);
+    const r = { mg: m, board: MG_BASE + m, value, unit, ms, pb, practice, rank: live ? undefined : 0, noBoard: !low && mgScore === null };
+    runResult = r;
+    ui.setRunResult(r);
+    if (r.pb) { audio.coin(); if (music.stinger) music.stinger("discover"); }
+    if (live) submitRun(r);
+  }
   // the stop points: the level's end card, or (levels without one) the moment it completes
   // THE WIN IS SAVED THE MOMENT IT HAPPENS: when a level's ending starts (ctx.markWon), its COMPLETE card or end card
   // appears - not when Continue is clicked. A crash, a closed tab or a stray tap during the ending can no longer
@@ -1130,6 +1250,14 @@ function boot() {
   const BADGE = { "16": "secret", "17": "won1" }; // endings with a badge on their circle (a hat, a silver star)
   function recordWin() {
     if ((mode !== "level" && mode !== "leaving") || !activeN || wonN === activeN) return;
+    if (isMg(activeN)) {
+      // a minigame: its own beaten flag + the next one opens (never progress.beat); M6-M8 drop the wave checkpoint
+      const m = activeN - MG_BASE;
+      wonN = activeN; wonBadge = 0;
+      wonUnlock = progress.mg.beat(m);
+      if (m >= 6 && m <= 8) progress.mg.armory.clearRun();
+      return;
+    }
     const first = progress.beaten.indexOf(true) < 0;
     wonN = activeN;
     wonBadge = 0;
@@ -1142,6 +1270,7 @@ function boot() {
   // ctx.setEnding(name, { unlock = true, board = true, beat = true }): call once, before the level's end card
   function setEnding(name, o) {
     if (mode !== "level" || !activeN || typeof name !== "string" || !/^[a-z0-9_]{1,20}$/i.test(name)) return false;
+    if (isMg(activeN)) return false; // minigames have no endings
     if (wonN === activeN) {
       // too late to change what the win did; still record which ending it was
       console.warn("ctx.setEnding(" + name + ") after the win was saved: call it before the end card");
@@ -1157,7 +1286,7 @@ function boot() {
   // it, the engine stops guessing the spot from state().step for the rest of the run. saveSpot(null) = no spot.
   let spotManual = false;
   ctx.saveSpot = (name) => {
-    if (mode !== "level" || !activeN || wonN === activeN || NO_RESUME[activeN]) return false;
+    if (mode !== "level" || !activeN || wonN === activeN || NO_RESUME[activeN] || isMg(activeN)) return false;
     spotManual = true;
     if (name === null) { progress.clearCurrent(); return true; }
     if (typeof name !== "string" || !/^[a-z0-9_]{1,24}$/i.test(name)) return false;
@@ -1175,7 +1304,7 @@ function boot() {
   const NO_RESUME = { 1: true, 4: true }; // the tutorial and the coin show restart from the top
   let resumeT = 0;
   function trackResume(raw) {
-    if (mode !== "level" || !active || wonN === activeN || NO_RESUME[activeN] || spotManual) return;
+    if (mode !== "level" || !active || wonN === activeN || NO_RESUME[activeN] || spotManual || isMg(activeN)) return;
     resumeT -= raw;
     if (resumeT > 0) return;
     resumeT = 1;
@@ -1223,16 +1352,37 @@ function boot() {
   function startLevel(n, o) {
     n |= 0;
     if (mode !== "menu" || n < 1 || n > LEVEL_COUNT || !progress.isUnlocked(n)) return Promise.resolve(false);
-    const hard = n === 4 && !!(o && o.hard) && progress.l4hardUnlocked;
+    return launch(n, o);
+  }
+  // MINIGAMES.md A4: m 1..10. o: { cont: true | { wave } } (M6-M8: go on from the armory run's next wave)
+  function startMinigame(m, o) {
+    m |= 0;
+    if (mode !== "menu" || m < 1 || m > MG_COUNT || !progress.mg.isUnlocked(m) || !progress.mg.isReleased(m)) return Promise.resolve(false);
+    return launch(MG_BASE + m, o);
+  }
+  // the one place a level or a minigame starts (id = level number, or MG_BASE + m)
+  function launch(id, o) {
+    const mg = isMg(id), m = mg ? id - MG_BASE : 0, n = id;
+    const hard = !mg && n === 4 && !!(o && o.hard) && progress.l4hardUnlocked;
     ctx.levelOpts.hard = hard;
+    ctx.levelOpts.mg = m;
+    let cont = null;
+    if (mg && o && o.cont) {
+      const run = progress.mg.armory.run;
+      const w = typeof o.cont === "object" && o.cont.wave > 0 ? o.cont.wave | 0 : run && run.m === m ? run.w + 1 : 0;
+      if (w > 0) cont = { wave: w };
+    }
+    ctx.levelOpts.cont = cont;
     ui.closeBoards(); ui.closeNameDialog(); ui.closePick(); ui.showRunCard(false);
     mode = "loading";
     audio.resume();
     audio.uiClick();
-    ui.menuGo(n);
+    if (mg) ui.menuGoMg(m); else ui.menuGo(n);
     ui.setBlack(true);
     const covered = new Promise((res) => ui.after(0.55, res));
-    const loaded = mods[n - 1] ? Promise.resolve(mods[n - 1]) : LOADERS[n - 1]().then((m) => (mods[n - 1] = m));
+    const loaded = mg
+      ? (mgMods[m - 1] ? Promise.resolve(mgMods[m - 1]) : mgLoad(m).then((x) => (mgMods[m - 1] = x)))
+      : (mods[n - 1] ? Promise.resolve(mods[n - 1]) : LOADERS[n - 1]().then((x) => (mods[n - 1] = x)));
     return Promise.all([loaded, covered]).then(([mod]) => {
       // behind the black cover: build (first time), warm the shaders, reset, enter
       ui.hideMenu();
@@ -1242,24 +1392,35 @@ function boot() {
       ui.setBlack(false, true);
       svc.reset();
       resetPlayer();
-      let L = levels[n - 1];
-      if (!L) { L = levels[n - 1] = mod.createLevel(ctx); if (L.build) L.build(); }
-      active = L; activeN = n;
+      pointerMode = null; mgScore = null;
+      let L = mg ? mgLevels[m - 1] : levels[n - 1];
+      if (!L) {
+        L = mod.createLevel(ctx);
+        if (mg) mgLevels[m - 1] = L; else levels[n - 1] = L;
+        if (L.build) L.build();
+      }
+      active = L; activeN = id;
       L.enter();
-      if (!world) throw new Error("level " + n + " did not call ctx.setWorld() in enter()");
+      if (!world) throw new Error((mg ? "minigame " + m : "level " + n) + " did not call ctx.setWorld() in enter()");
       platypus.group.visible = !player.hidden;
       mode = "level";
       running = true;
       sinceEnter = 0; last = performance.now();
       canvas.focus();
-      runTimer.start(n, { hard });
+      runTimer.start(id, { hard });
       runBegan = false; resultOnCard = false; runResult = null; deferredSubmit = null;
       wonN = 0; wonUnlock = 0; wonBadge = 0; resumeT = 3; pending = null; spotManual = false;
       ui.setRunResult(null);
       if (pauseHidden) runTimer.pause();
       if (pauseBlur) runTimer.pause();
-      if (online.enabled) online.startRun(n, hard);
-      ui.showRunClock(n !== 4, progress.best(n));
+      if (mg) {
+        progress.mg.markPlayed(m);
+        online.startMg(m);
+        ui.showRunClock(m <= 5, progress.mg.best(m));
+      } else {
+        if (online.enabled) online.startRun(n, hard);
+        ui.showRunClock(n !== 4, progress.best(n));
+      }
       ui.setRunClock(0);
       L.start();
       return true;
@@ -1268,11 +1429,13 @@ function boot() {
   function leave(beaten) {
     if (mode !== "level") return;
     mode = "leaving";
-    const n = activeN;
+    const n = activeN, mg = isMg(n);
     if (beaten) finishRun(); else { runTimer.discard(); runResult = null; deferredSubmit = null; ui.setRunResult(null); }
     if (beaten) recordWin();
     const un = beaten && wonN === n ? wonUnlock : 0;
     const badge = beaten && wonN === n ? wonBadge : 0;
+    // MINIGAMES.md A2 (b): the first NORMAL Level 17 ending (lost1) opens minigame 1 - announced on the way back
+    const mgFirst = !mg && n === 17 && beaten && progress.hasEnding(17, "lost1") && progress.mg.isUnlocked(1) && !progress.mg.announced(1);
     wonN = 0; wonUnlock = 0; wonBadge = 0;
     // Nothing else may own the fade from here: stop the respawn and any cutscene, then finish on a real-time
     // timer (a fade callback is replaced by any later fade call, which would strand the game in "leaving").
@@ -1280,17 +1443,37 @@ function boot() {
     svc.checkpoint.clear();
     cinema.reset();
     player.enabled = false;
+    if (mgPausedNow) { mgPauseCard = mgPauseLeave = false; applyMgPause(); }
     cinema.fade("black", wasBlack ? 0 : d);
     ui.after(d + 0.02, () => {
       try { if (active && active.exit) active.exit(); } catch (e) { console.error(e); }
       ui.setBlack(true, true);
       teardown();
-      ui.showMenu(progress, { unlock: un, badge, onUnlock() { (audio.levelUnlock || audio.objective).call(audio); } });
+      const onUnlock = () => { (audio.levelUnlock || audio.objective).call(audio); };
+      // a minigame never plays the LEVEL circle unlock (unlock: 0); it goes back to the section, scrolled
+      if (mg) ui.showMenu(progress, { unlock: 0, badge: 0, mgUnlock: un, toMg: true, onUnlock });
+      else if (mgFirst) ui.showMenu(progress, { unlock: un, badge, onUnlock, mgUnlock: 1, mgDelay: 2.2, mgTip: "NEW! MINIGAMES unlocked" });
+      else ui.showMenu(progress, { unlock: un, badge, onUnlock });
       // let the black cover paint once before it fades off the level select
       ui.after(0.12, () => ui.setBlack(false));
       if (beaten) afterMenu();
     });
   }
+  // a minigame circle (never progress.current / NO_RESUME): M6-M8 with a wave checkpoint ask CONTINUE / START OVER
+  function onMinigame(m) {
+    const run = progress.mg.armory.run;
+    if (m >= 6 && m <= 8 && run && run.m === m) {
+      audio.resume(); audio.uiClick();
+      sui.chooseResume(m, (go) => {
+        if (go) startMinigame(m, { cont: { wave: run.w + 1 } });
+        else { progress.mg.armory.clearRun(); startMinigame(m); } // the coins and weapons stay: only the wave position resets
+      }, ui.el.mg[m - 1]);
+      return;
+    }
+    startMinigame(m);
+  }
+  ui.onMinigame(onMinigame);
+  ui.onMgLocked(() => { audio.resume(); audio.uiClick(); });
   // circle 4 with hard mode unlocked asks NORMAL or HARD first
   // a level left in the middle (crash, closed tab, reload) asks CONTINUE or START OVER
   ui.onLevel((n) => {
@@ -1300,6 +1483,18 @@ function boot() {
     startLevel(n);
   });
   ui.onLocked(() => { audio.resume(); audio.uiClick(); });
+  ui.audio = audio; // the shop's payout / denied sounds (hud.js)
+  // MINIGAMES.md A4: a game over never records a win; "leave" = the engine quits the minigame
+  const showGameOver0 = ui.showGameOver;
+  ui.showGameOver = (o, cb) => {
+    if (mode !== "level") return;
+    player.enabled = false;
+    showGameOver0(o, (retry) => {
+      if (mode !== "level") return;
+      try { if (cb) cb(!!retry); } catch (e) { console.error(e); }
+      if (!retry) leave(false);
+    });
+  };
   menuClick = () => { audio.resume(); audio.uiClick(); };
   // names / leaderboards: claim a name saved while offline, retry queued scores; a name that turned out to be
   // taken asks for a new one
@@ -1333,6 +1528,63 @@ function boot() {
   requestAnimationFrame(frame);
 
   // ---- debug seam (tests, tools) ----
+  // MINIGAMES.md A7: every call that changes a result marks the run assisted
+  const glPx = new Uint8Array(4);
+  const mgDbg = {
+    state() {
+      const g = progress.mg, st = g.state(), a = g.armory;
+      return { n: isMg(activeN) ? activeN - MG_BASE : 0, unlocked: st.unlocked, beaten: st.beaten, best: st.best, isNew: st.isNew, released: st.released,
+        announced: st.unlocked.map((x, i) => g.announced(i + 1)), played: st.unlocked.map((x, i) => g.played(i + 1)),
+        armory: { coins: a.coins, e: a.earned, s: a.spent, own: a.ownMask, up: a.upgrades, run: a.run }, score: mgScore, paused: mgPausedNow, pointerMode };
+    },
+    unlockAll() { runTimer.markAssisted(); progress.setEnding(17, "lost1"); progress.store.update((d) => { d.mg.bt = "111111111"; }, { durable: true }); if (mode === "menu") ui.showMenu(progress); },
+    lockAll() { progress.store.update((d) => { d.mg.bt = ""; delete d.fl["17.end_lost1"]; }, { durable: true }); if (mode === "menu") ui.showMenu(progress); },
+    beat(m) { runTimer.markAssisted(); const r = progress.mg.beat(m); if (mode === "menu") ui.showMenu(progress); return r; },
+    setBest(m, v) { runTimer.markAssisted(); return progress.mg.setBest(m, v); },
+    win() { runTimer.markAssisted(); if (active && isMg(activeN) && active.win) active.win(); },
+    setScore(v) { runTimer.markAssisted(); ctx.mg.setScore(v); },
+    skipTo(name) { runTimer.markAssisted(); return active && isMg(activeN) && active.skipTo ? active.skipTo(name) : false; },
+    coins(n) { runTimer.markAssisted(); progress.mg.armory.earn(n, { durable: true }); return progress.mg.armory.coins; },
+    resetArmory() { progress.store.update((d) => { d.mg.arm.s = d.mg.arm.e; d.mg.arm.run = null; d.mg.arm.runT = Date.now(); }, { durable: true }); },
+    setArmory(o) {
+      runTimer.markAssisted();
+      progress.store.update((d) => {
+        const A = d.mg.arm;
+        if (o.e !== undefined) A.e = Math.max(0, o.e | 0);
+        if (o.s !== undefined) A.s = Math.max(0, o.s | 0);
+        if (o.own !== undefined) A.own = (o.own | 1) >>> 0;
+        if (o.up !== undefined) A.up = String(o.up);
+        if (o.run !== undefined) { A.run = o.run; A.runT = Date.now(); }
+      }, { durable: true });
+    },
+    useStubs() {
+      if (/(^|.)platyfy.com$/.test(location.hostname) || mode !== "menu") return false;
+      mgUseStubs = true;
+      for (let i = 0; i < MG_COUNT; i++) { mgMods[i] = null; mgLevels[i] = null; }
+      return true;
+    },
+    tap(sx, sy) { if (active && active.onTap && mode === "level") { active.onTap(sx, sy, "mouse"); return true; } return false; },
+    // render once and read a 16 x 16 grid of pixels (luma mean / std 0..1) + the most opaque cover over the canvas
+    visible() {
+      let sum = 0, sum2 = 0, n = 0;
+      try {
+        renderer.render(scene, camera);
+        const gl = renderer.getContext(), W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
+        for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) {
+          gl.readPixels(Math.floor(((i + 0.5) / 16) * W), Math.floor(((j + 0.5) / 16) * H), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, glPx);
+          const l = (0.2126 * glPx[0] + 0.7152 * glPx[1] + 0.0722 * glPx[2]) / 255;
+          sum += l; sum2 += l * l; n++;
+        }
+      } catch (e) { /* no context */ }
+      const mean = n ? sum / n : 0, std = n ? Math.sqrt(Math.max(0, sum2 / n - mean * mean)) : 0;
+      let cover = 0;
+      const op = (el) => { if (!el) return 0; const cs = getComputedStyle(el); if (cs.display === "none" || cs.visibility === "hidden") return 0; return +cs.opacity || 0; };
+      cover = Math.max(op(document.getElementById("black")), op(document.getElementById("white")), op(document.querySelector(".cine-fade")));
+      const eye = document.querySelector(".cine-eye");
+      if (eye && eye.classList.contains("on") && cinema.eye.active) cover = Math.max(cover, 1 - cinema.eye.openness);
+      return { glMean: mean, glStd: std, cover };
+    },
+  };
   const dbg = {
     state() {
       const s = active && active.state ? active.state() : {};
@@ -1348,7 +1600,8 @@ function boot() {
       s.music = { state: music.state, intensity: music.intensity, bpm: music.bpm };
       s.run = { ms: runTimer.ms, running: runTimer.running, stopped: runTimer.stopped, paused: runTimer.paused, assisted: runTimer.assisted, hard: runTimer.hard, level: runTimer.level, result: runResult };
       s.online = { enabled: online.enabled, name: online.name, id: online.id, claimed: online.claimed };
-      s.levelOpts = { hard: ctx.levelOpts.hard };
+      s.levelOpts = { hard: ctx.levelOpts.hard, mg: ctx.levelOpts.mg, cont: ctx.levelOpts.cont };
+      s.mg = mgDbg.state();
       s.timeScale = time.scale;
       s.fps = fps;
       s.pixelRatio = pr;
@@ -1360,6 +1613,8 @@ function boot() {
     win() { runTimer.markAssisted(); if (active && active.win) active.win(); },
     setEnding(name, o) { return setEnding(name, o); },
     startLevel,
+    startMinigame(m, o) { return startMinigame(m, o); },
+    mg: mgDbg,
     unlock(n) { runTimer.markAssisted(); progress.unlock(n); if (mode === "menu") ui.showMenu(progress); },
     unlockAll() { runTimer.markAssisted(); progress.unlock(LEVEL_COUNT); if (mode === "menu") ui.showMenu(progress); },
     resetProgress() { progress.reset(); if (mode === "menu") ui.showMenu(progress); },

@@ -72,6 +72,9 @@ export function createCinema(THREE, { camera, canvas, rig, audio, setTimeScale, 
 
   // ---------------- cards ----------------
   let cardOp = 0, cardTo = 0, cardRate = 1, cardShown = -1;
+  // true from a title / end / day card's start until its cb: the screen is black ON PURPOSE (engine safety nets that
+  // lift a "stuck" black screen must leave it alone, or the card's white text lands on the bright world)
+  let cardBusy = false;
   function showCard(kicker, title, dark, day) {
     cardKick.textContent = kicker || "";
     cardTitle.textContent = title || "";
@@ -87,12 +90,13 @@ export function createCinema(THREE, { camera, canvas, rig, audio, setTimeScale, 
   // The screen is still black when cb runs: reveal the world with fade("clear", s) or eye.open().
   function titleCard(o, cb) {
     const g = gen;
+    cardBusy = true;
     const go = () => {
       if (g !== gen) return;
       showCard(o.kicker, o.title, false);
       if (o.sound !== false && audio) (audio.titleCard || audio.introBoom).call(audio);
       after(1.0 + (o.hold === undefined ? 2.4 : o.hold), () => { cardTo = 0; cardRate = 1.6; });
-      after(1.0 + (o.hold === undefined ? 2.4 : o.hold) + 0.9, () => { if (cb) cb(); });
+      after(1.0 + (o.hold === undefined ? 2.4 : o.hold) + 0.9, () => { cardBusy = false; if (cb) cb(); });
     };
     if (fd.cur < 1 || fd.color !== "#000") fade("black", fd.cur >= 1 ? 0 : 0.6, go); else go();
   }
@@ -100,11 +104,12 @@ export function createCinema(THREE, { camera, canvas, rig, audio, setTimeScale, 
   function endCard(text, o, cb) {
     const g = gen;
     const hold = (o && o.hold) || 4;
+    cardBusy = true;
     fade("black", fd.cur >= 1 ? 0 : 1.6, () => {
       if (g !== gen) return;
       after(0.7, () => { showCard((o && o.sub) || "", text, false); });
       after(0.7 + 1.0 + hold, () => { cardTo = 0; cardRate = 0.9; });
-      after(0.7 + 1.0 + hold + 1.4, () => { if (cb) cb(); });
+      after(0.7 + 1.0 + hold + 1.4, () => { cardBusy = false; if (cb) cb(); });
     });
   }
 
@@ -114,12 +119,13 @@ export function createCinema(THREE, { camera, canvas, rig, audio, setTimeScale, 
   function dayCard(text, o, cb) {
     const g = gen;
     const hold = (o && o.hold) || 3.2;
+    cardBusy = true;
     const go = () => {
       if (g !== gen) return;
       showCard((o && o.kicker) || "", text, false, true);
       if (!(o && o.sound === false) && audio && audio.timerTick) for (let i = 0; i < hold + 0.5; i++) after(0.25 + i, () => { if (g === gen) audio.timerTick(); });
       after(1.0 + hold, () => { cardTo = 0; cardRate = 1.2; });
-      after(1.0 + hold + 1.1, () => { if (cb) cb(); });
+      after(1.0 + hold + 1.1, () => { cardBusy = false; if (cb) cb(); });
     };
     if (fd.cur < 1 || fd.color !== "#000") fade("black", fd.cur >= 1 ? 0 : 0.8, go); else go();
   }
@@ -585,7 +591,7 @@ export function createCinema(THREE, { camera, canvas, rig, audio, setTimeScale, 
     skipEl.classList.remove("on"); skipOn = false; skipBusy = false;
     lb.to = 0; lb.cur = 0; lb.shown = -1; barT.style.transform = ""; barB.style.transform = "";
     caption(null);
-    cardTo = cardOp = 0; cardShown = 0; cardEl.style.opacity = 0;
+    cardTo = cardOp = 0; cardShown = 0; cardEl.style.opacity = 0; cardBusy = false;
     eyeClear();
     tint(null);
     fd.cb = null; fd.cur = fd.to = fd.from = 0; paintFade();
@@ -604,6 +610,7 @@ export function createCinema(THREE, { camera, canvas, rig, audio, setTimeScale, 
     get playing() { return seq.on; },
     get hasCamera() { return hasCam; },
     get faded() { return fd.cur; },
+    get carding() { return cardBusy; },
     get skipEl() { return skipEl; },
   };
 }
