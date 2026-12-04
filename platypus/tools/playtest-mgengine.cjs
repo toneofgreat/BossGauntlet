@@ -325,7 +325,7 @@ function serve() {
       await scrollTo(p, "end"); await sleep(300);
       await p.click("#mg1"); await sleep(300);
       let tip = await p.$eval("#mgTip", (e) => e.textContent);
-      check(/normal way/.test(tip) && /Minigame 1/.test(tip) && (await mgs(p)).n === 0, "locked M1 click: shake + '" + tip + "', nothing starts");
+      check(/Beat Level 17/.test(tip) && /Minigame 1/.test(tip) && (await mgs(p)).n === 0, "locked M1 click: shake + '" + tip + "', nothing starts");
       await p.click("#mg4"); await sleep(300);
       tip = await p.$eval("#mgTip", (e) => e.textContent);
       check(tip === "Beat Minigame 3 to unlock Minigame 4", "locked M4 click: '" + tip + "'");
@@ -334,7 +334,7 @@ function serve() {
       await sleep(300);
       s = await mgs(p);
       const why1b = await p.$eval("#mg1 .why", (e) => e.textContent);
-      check(!s.unlocked[0] && why1b === "Beat Level 17 the normal way", "won1 only (Level 17.5): M1 stays locked, '" + why1b + "'");
+      check(s.unlocked[0] && !s.unlocked[1], "won1 only (beat yourself): M1 opens too, M2 locked ('" + why1b + "')");
       await shot(p, "unlock-won1-only");
       // lost1
       await p.evaluate(() => { window.__platy.progress.setEnding(17, "lost1"); window.__platy.ui.showMenu(window.__platy.progress); });

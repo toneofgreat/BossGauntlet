@@ -1175,20 +1175,19 @@ export function extendMenu(ui, deps) {
   function lockedWhy(m) {
     const g = pmg();
     if (!g || !g.isReleased(m)) return "Coming soon";
-    if (m === 1) return progress.hasEnding(17, "won1") && !progress.hasEnding(17, "lost1") ? "Beat Level 17 the normal way" : "Beat Level 17";
+    if (m === 1) return "Beat Level 17";
     return "Beat Mini " + (m - 1);
   }
   function lockedTip(m) {
     const g = pmg();
     if (!g || !g.isReleased(m)) return "Minigame " + m + " is coming soon";
-    if (m === 1) return "Finish Level 17 the normal way (lose to yourself, THE END) to unlock Minigame 1";
+    if (m === 1) return "Beat Level 17 to unlock Minigame 1";
     return "Beat Minigame " + (m - 1) + " to unlock Minigame " + m;
   }
   function defaultTip(st) {
     if (pmg() && pmg().released === 0) return "Minigames are coming soon!";
     if (!st.unlocked[0] && !st.beaten.some(Boolean)) {
-      return progress.hasEnding(17, "won1") && !progress.hasEnding(17, "lost1")
-        ? "Beat Level 17 the normal way (lose to yourself) to unlock the minigames" : "Beat Level 17 to unlock the minigames";
+      return "Beat Level 17 to unlock the minigames";
     }
     return ui.touch ? "tap a minigame" : "click a minigame";
   }

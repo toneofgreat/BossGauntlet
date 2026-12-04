@@ -119,10 +119,7 @@ function serve() {
       await p.reload({ waitUntil: "load" }); await ready(p);
       const s = await mgs(p);
       const why = await p.$eval("#mg1 .why", (e) => e.textContent);
-      check(s.unlocked.every((x) => !x) && why === "Beat Level 17 the normal way", "a save with ONLY won1 (Level 17.5): all minigames locked, M1 says '" + why + "'");
-      await p.evaluate(() => document.getElementById("menuScroll").scrollTo({ top: 1e5, behavior: "instant" })); await sleep(400);
-      await p.click("#mg1"); await sleep(600);
-      check((await p.evaluate(() => window.__platy.state().mode)) === "menu", "clicking the locked M1 starts nothing");
+      check(s.unlocked[0] && !s.unlocked[1], "a save with ONLY won1 (beat yourself): M1 open, M2 locked (any Level 17 finish opens M1; why='" + why + "')");
       await shot(p, "won1-only");
       await d.ctx.close();
     }
