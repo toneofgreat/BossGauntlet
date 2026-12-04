@@ -18,7 +18,7 @@ const END_RE = /^[a-z0-9_]{1,20}$/i; // "end_" + this stays inside the save's 24
 const RELEASED = (typeof location !== "undefined" && /platyfy.com$/.test(location.hostname)) ? LIVE_RELEASED : LEVEL_COUNT;
 export const L4_HARD_WINS = 5;
 // MINIGAMES (MINIGAMES.md A2): released on platyfy one at a time by the lead; 0 = the whole section is hidden there.
-export const MG_LIVE_RELEASED = 0;
+export const MG_LIVE_RELEASED = 10;
 const MG_RELEASED = (typeof location !== "undefined" && /platyfy.com$/.test(location.hostname)) ? MG_LIVE_RELEASED : MG_COUNT; // normal Level 4 wins that unlock hard mode
 
 // store: a save store (main.js makes one and shares it with online.js); omitted = a private one

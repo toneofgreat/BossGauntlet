@@ -1183,7 +1183,7 @@ function boot() {
     setWorld(null);
   }
   // ---- the run (LEVELS3.md A2): timer, personal best, leaderboard submission ----
-  const BOARD_17_5 = 18; // the "Level 17.5" speedrun board (ui.js shows board 18 as 17.5)
+  const BOARD_17 = 18, BOARD_17_5 = 19; // ui.js: board 18 is shown as "Level 17" (beat yourself, won1), 19 as "Level 17.5" (Level 16 secret: the hidden baby)
   let runBegan = false, resultOnCard = false, deferredSubmit = null, runResult = null;
   function submitRun(r) {
     const go = () => {
@@ -1211,12 +1211,12 @@ function boot() {
       const unlockedNow = progress.addL4Win(hard);
       const best = !practice && progress.setL4Coins(coins, hard);
       r = { level: 4, l4: true, coins, hard, ms, pb: best, practice, rank: live ? undefined : 0, hardUnlocked: unlockedNow };
-    } else if (pending && pending.board === false) {
-      // LEVELS4.md A4: an ending kept off the boards (16 secret, 17 lost1): the time is shown, never a PB, never sent
+    } else if ((pending && pending.board === false) || (n === 17 && !(pending && pending.name === "won1"))) {
+      // LEVELS4.md A4: an ending kept off the boards (17 lost1): the time is shown, never a PB, never sent
       r = { level: n, ms, pb: false, practice, rank: 0, ending: pending.name, noBoard: true };
     } else {
-      // Level 17 beaten the secret way (the scarred self, then the clean one) is its own board: "17.5" (board 18)
-      const board = n === 17 && pending && pending.name === "won1" ? BOARD_17_5 : n;
+      // Level 17 (won1: the scarred self, then the clean one) is board 18; Level 16's secret ending (the hidden baby) is "17.5"
+      const board = n === 17 ? BOARD_17 : n === 16 && pending && pending.name === "secret" ? BOARD_17_5 : n;
       const pb = !practice && progress.setBest(board, ms);
       r = { level: n, board, ms, pb, practice, rank: live ? undefined : 0 };
       if (pending) r.ending = pending.name;
@@ -1419,7 +1419,7 @@ function boot() {
         ui.showRunClock(m <= 5, progress.mg.best(m));
       } else {
         if (online.enabled) online.startRun(n, hard);
-        ui.showRunClock(n !== 4, progress.best(n));
+        ui.showRunClock(n !== 4, progress.best(n === 17 ? 18 : n));
       }
       ui.setRunClock(0);
       L.start();

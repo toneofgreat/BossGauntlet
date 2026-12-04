@@ -1057,7 +1057,7 @@ export function createLevel(ctx) {
   function secretEnd() {
     const np = baby.newPlatypus; if (np) np.group.visible = true;
     for (const d of baby.wizardSide.dummies) d.group.visible = true;
-    try { ctx.setEnding("secret", { beat: false, unlock: false, board: false }); } catch (e) { /* recorded by win() */ }
+    try { ctx.setEnding("secret", { beat: false, unlock: false }); } catch (e) { /* recorded by win() */ }
     win();
   }
 
@@ -1412,7 +1412,7 @@ export function createLevel(ctx) {
   function win() {
     if (step === "done" || step === "boot") return;
     const secret = ctx.ending === "secret" || (!ctx.ending && SECRET.indexOf(step) >= 0);
-    if (!ctx.ending) { try { if (secret) ctx.setEnding("secret", { beat: false, unlock: false, board: false }); else ctx.setEnding("normal"); } catch (e) { /* engine default */ } }
+    if (!ctx.ending) { try { if (secret) ctx.setEnding("secret", { beat: false, unlock: false }); else ctx.setEnding("normal"); } catch (e) { /* engine default */ } }
     hardStop();
     step = "done";
     M("stop", 2.5);
