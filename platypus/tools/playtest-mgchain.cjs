@@ -119,7 +119,7 @@ function serve() {
       await p.reload({ waitUntil: "load" }); await ready(p);
       const s = await mgs(p);
       const why = await p.$eval("#mg1 .why", (e) => e.textContent);
-      check(s.unlocked[0] && !s.unlocked[1], "a save with ONLY won1 (beat yourself): M1 open, M2 locked (any Level 17 finish opens M1; why='" + why + "')");
+      check(s.unlocked.every((x) => !x) && why === "Beat Level 5", "a save with ONLY a Level 17 ending (no Level 5): all locked, M1 says '" + why + "'");
       await shot(p, "won1-only");
       await d.ctx.close();
     }
@@ -127,7 +127,7 @@ function serve() {
     // ---------------------------------------------------------------- the chain from a lost1-only save
     const d = await device("chain");
     const p = d.page;
-    await p.evaluate(() => { window.__platy.progress.setEnding(17, "lost1"); });
+    await p.evaluate(() => { window.__platy.progress.beat(5); });
     await p.reload({ waitUntil: "load" }); await ready(p);
     let s = await mgs(p);
     check(s.unlocked[0] && s.unlocked.slice(1).every((x) => !x), "lost1 only: M1 open, M2..M10 locked (" + s.unlocked.map((x) => (x ? 1 : 0)).join("") + ")");

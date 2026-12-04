@@ -148,7 +148,7 @@ function serve() {
       log("MENU: the scrolling main screen at 5 viewports");
       const d = await device("menu");
       const p = d.page;
-      await p.evaluate(() => { window.__platy.unlockAll(); window.__platy.progress.setEnding(17, "lost1"); window.__platy.progress.mg.beat(1); window.__platy.ui.showMenu(window.__platy.progress); });
+      await p.evaluate(() => { window.__platy.unlockAll(); window.__platy.progress.beat(5); window.__platy.progress.mg.beat(1); window.__platy.ui.showMenu(window.__platy.progress); });
       await sleep(500);
       // row 1 at 1280 x 720 against the engine4 picture (the circles must not have moved: same place, same look)
       if (before1280) {
@@ -242,7 +242,7 @@ function serve() {
       for (const [w, h] of [[1280, 720], [390, 844]]) {
         const d = await device("scroll" + w, { viewport: { width: w, height: h } });
         const p = d.page;
-        await p.evaluate(() => { window.__platy.progress.setEnding(17, "lost1"); window.__platy.ui.showMenu(window.__platy.progress); });
+        await p.evaluate(() => { window.__platy.progress.beat(5); window.__platy.ui.showMenu(window.__platy.progress); });
         await sleep(400);
         const fx0 = await fixedRects(p);
         await scrollTo(p, 0); await sleep(200);
@@ -321,11 +321,11 @@ function serve() {
       let s = await mgs(p);
       check(s.unlocked.every((x) => !x), "fresh: all 10 minigames locked");
       const why1 = await p.$eval("#mg1 .why", (e) => e.textContent);
-      check(why1 === "Beat Level 17", "fresh: M1 says '" + why1 + "'");
+      check(why1 === "Beat Level 5", "fresh: M1 says '" + why1 + "'");
       await scrollTo(p, "end"); await sleep(300);
       await p.click("#mg1"); await sleep(300);
       let tip = await p.$eval("#mgTip", (e) => e.textContent);
-      check(/Beat Level 17/.test(tip) && /Minigame 1/.test(tip) && (await mgs(p)).n === 0, "locked M1 click: shake + '" + tip + "', nothing starts");
+      check(/Beat Level 5/.test(tip) && /Minigame 1/.test(tip) && (await mgs(p)).n === 0, "locked M1 click: shake + '" + tip + "', nothing starts");
       await p.click("#mg4"); await sleep(300);
       tip = await p.$eval("#mgTip", (e) => e.textContent);
       check(tip === "Beat Minigame 3 to unlock Minigame 4", "locked M4 click: '" + tip + "'");
@@ -334,10 +334,10 @@ function serve() {
       await sleep(300);
       s = await mgs(p);
       const why1b = await p.$eval("#mg1 .why", (e) => e.textContent);
-      check(s.unlocked[0] && !s.unlocked[1], "won1 only (beat yourself): M1 opens too, M2 locked ('" + why1b + "')");
+      check(!s.unlocked[0] && why1b === "Beat Level 5", "a Level 17 ending alone: M1 stays locked, '" + why1b + "'");
       await shot(p, "unlock-won1-only");
       // lost1
-      await p.evaluate(() => { window.__platy.progress.setEnding(17, "lost1"); window.__platy.ui.showMenu(window.__platy.progress); });
+      await p.evaluate(() => { window.__platy.progress.beat(5); window.__platy.ui.showMenu(window.__platy.progress); });
       await sleep(300);
       s = await mgs(p);
       check(s.unlocked[0] && !s.unlocked[1] && s.isNew[0], "lost1: M1 open with the NEW badge, M2 locked");
@@ -384,11 +384,11 @@ function serve() {
       const d2 = await device("l17");
       const q = d2.page;
       await q.evaluate(() => window.__platy.unlockAll());
-      const ok17 = await q.evaluate(() => window.__platy.startLevel(17));
-      await waitFor(q, () => { const s = window.__platy.state(); return s.mode === "level" && s.levelN === 17; }, 60000, "level 17");
-      check(ok17, "Level 17 starts");
+      const ok17 = await q.evaluate(() => window.__platy.startLevel(5));
+      await waitFor(q, () => { const s = window.__platy.state(); return s.mode === "level" && s.levelN === 5; }, 60000, "level 5");
+      check(ok17, "Level 5 starts");
       await sleep(1500);
-      await q.evaluate(() => { window.__platy.setEnding("lost1"); window.__platy.ctx.complete(); });
+      await q.evaluate(() => { window.__platy.ctx.complete(); });
       await inMenu(q);
       await sleep(500);
       const y0 = await scrollTop(q);

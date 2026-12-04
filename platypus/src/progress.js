@@ -74,9 +74,9 @@ export function createProgress(store) {
   const bit = (n) => 1 << (n - 1);
   const mgBeaten = (n) => okM(n) && g().bt.charAt(n - 1) === "1";
   const mgReleased = (n) => okM(n) && n <= MG_RELEASED;
-  // derived, never stored: M1 needs Level 17 finished ANY way (lost1, won1, or a plain beaten tick); Mn needs Mn-1 beaten
-  const l17Done = () => { const doc = d(); return !!(doc.fl["17.end_lost1"] || doc.fl["17.end_won1"] || doc.p.bt.charAt(16) === "1"); };
-  const mgOpen = (n) => mgReleased(n) && (n === 1 ? l17Done() : mgBeaten(n - 1));
+  // derived, never stored: M1 needs Level 5 beaten; Mn needs Mn-1 beaten
+  const l5Done = () => d().p.bt.charAt(4) === "1"; // the minigames open once Level 5 is beaten (owner, 2026-12-04)
+  const mgOpen = (n) => mgReleased(n) && (n === 1 ? l5Done() : mgBeaten(n - 1));
   const armory = {
     get coins() { const a = g().arm; return Math.max(0, a.e - a.s); },
     get earned() { return g().arm.e; },

@@ -1707,8 +1707,8 @@ function boot() {
     if (beaten) recordWin();
     const un = beaten && wonN === n ? wonUnlock : 0;
     const badge = beaten && wonN === n ? wonBadge : 0;
-    // MINIGAMES.md A2 (b): the first Level 17 finish (any ending) opens minigame 1 - announced on the way back
-    const mgFirst = !mg && n === 17 && beaten && progress.mg.isUnlocked(1) && !progress.mg.announced(1);
+    // the first Level 5 win opens minigame 1 - announced on the way back
+    const mgFirst = !mg && n === 5 && beaten && progress.mg.isUnlocked(1) && !progress.mg.announced(1);
     wonN = 0; wonUnlock = 0; wonBadge = 0;
     // Nothing else may own the fade from here: stop the respawn and any cutscene, then finish on a real-time
     // timer (a fade callback is replaced by any later fade call, which would strand the game in "leaving").
@@ -1816,8 +1816,8 @@ function boot() {
         announced: st.unlocked.map((x, i) => g.announced(i + 1)), played: st.unlocked.map((x, i) => g.played(i + 1)),
         armory: { coins: a.coins, e: a.earned, s: a.spent, own: a.ownMask, up: a.upgrades, run: a.run }, score: mgScore, paused: mgPausedNow, pointerMode };
     },
-    unlockAll() { runTimer.markAssisted(); progress.setEnding(17, "lost1"); progress.store.update((d) => { d.mg.bt = "111111111"; }, { durable: true }); if (mode === "menu") ui.showMenu(progress); },
-    lockAll() { progress.store.update((d) => { d.mg.bt = ""; delete d.fl["17.end_lost1"]; delete d.fl["17.end_won1"]; d.p.bt = d.p.bt.slice(0, 16); }, { durable: true }); if (mode === "menu") ui.showMenu(progress); },
+    unlockAll() { runTimer.markAssisted(); progress.beat(5); progress.store.update((d) => { d.mg.bt = "111111111"; }, { durable: true }); if (mode === "menu") ui.showMenu(progress); },
+    lockAll() { progress.store.update((d) => { d.mg.bt = ""; d.p.bt = d.p.bt.slice(0, 4); }, { durable: true }); if (mode === "menu") ui.showMenu(progress); },
     beat(m) { runTimer.markAssisted(); const r = progress.mg.beat(m); if (mode === "menu") ui.showMenu(progress); return r; },
     setBest(m, v) { runTimer.markAssisted(); return progress.mg.setBest(m, v); },
     win() { runTimer.markAssisted(); if (active && isMg(activeN) && active.win) active.win(); },

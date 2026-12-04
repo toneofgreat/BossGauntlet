@@ -208,13 +208,13 @@ function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) {
       log("GATE: on platyfy.com all 17 levels are released; MG_LIVE_RELEASED keeps the minigames locked");
       const d = await device("gate", { url: "http://xplatyfy.com:" + PORT + "/platypus/" });
       const host = await d.page.evaluate(() => location.hostname);
-      await d.page.evaluate(() => { window.__platy.progress.unlock(17); window.__platy.progress.setEnding(17, "lost1"); });
+      await d.page.evaluate(() => { window.__platy.progress.unlock(17); window.__platy.progress.beat(5); });
       await d.page.evaluate(() => window.__platy.ui.showMenu(window.__platy.progress));
       await sleep(300);
       const c = await circles(d.page);
       check(host === "xplatyfy.com" && c.length === 17 && c.every((x) => !x.locked), "host " + host + ": all 17 levels open (unlocked = " + (await st(d.page)).progress.unlocked + ")");
       const mg = await d.page.evaluate(() => window.__platy.mg.state());
-      check(mg.released.every((x) => x) && mg.unlocked[0] && !mg.unlocked[1], "host " + host + ": all 10 minigames released, M1 open with the lost1 ending, M2 locked (" + JSON.stringify(mg) + ")");
+      check(mg.released.every((x) => x) && mg.unlocked[0] && !mg.unlocked[1], "host " + host + ": all 10 minigames released, M1 open after Level 5, M2 locked (" + JSON.stringify(mg) + ")");
       const sec = await d.page.evaluate(() => { const e = document.getElementById("mg1"); return { shown: !!(e && e.offsetParent), hint: !!(document.getElementById("mgHint") || {}).offsetParent }; });
       check(sec.shown, "host " + host + ": the MINIGAMES section shows there (" + JSON.stringify(sec) + ")");
       await shot(d.page, "gate");

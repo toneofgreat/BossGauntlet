@@ -105,9 +105,9 @@ function fakeBrowser(cookieMax) {
     for (let n = 1; n <= 6; n++) prog.setFlag(n, "seen_thing_" + n);
     check(g.state().unlocked.every((x) => !x), "progress.mg: fresh -> all 10 locked");
     prog.setEnding(17, "won1");
-    check(g.isUnlocked(1) && !g.isUnlocked(2), "progress.mg: won1 alone (beat yourself) ALSO unlocks M1 (any Level 17 finish)");
-    prog.setEnding(17, "lost1");
-    check(g.isUnlocked(1) && !g.isUnlocked(2), "progress.mg: lost1 (the normal Level 17 ending) unlocks M1 only");
+    check(!g.isUnlocked(1), "progress.mg: a Level 17 ending alone (Level 5 not beaten) does not unlock M1");
+    prog.beat(5);
+    check(g.isUnlocked(1) && !g.isUnlocked(2), "progress.mg: beating Level 5 unlocks M1 only");
     check(g.state().isNew[0] === true, "progress.mg: M1 is NEW until played");
     g.markPlayed(1);
     check(g.state().isNew[0] === false && g.played(1) && g.announced(1), "progress.mg: markPlayed clears NEW (and counts as announced)");
