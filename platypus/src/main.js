@@ -1741,6 +1741,11 @@ function boot() {
       } else if (mg) ui.showMenu(progress, { unlock: 0, badge: 0, mgUnlock: un, toMg: true, onUnlock });
       else if (mgFirst) ui.showMenu(progress, { unlock: un, badge, onUnlock, mgUnlock: 1, mgDelay: 2.2, mgTip: "NEW! MINIGAMES unlocked" });
       else ui.showMenu(progress, { unlock: un, badge, onUnlock });
+      // AREA 2 (or the 17.5 win that just opened it): come back to the AREA 2 section, not the top of the page
+      if (isA2(n) || un === A2_FIRST) {
+        const a2 = document.getElementById("pageA2");
+        if (a2) { try { a2.scrollIntoView({ block: "center", behavior: "auto" }); } catch (e) { /* ignore */ } }
+      }
       // let the black cover paint once before it fades off the level select
       ui.after(0.12, () => ui.setBlack(false));
       if (beaten) afterMenu();
