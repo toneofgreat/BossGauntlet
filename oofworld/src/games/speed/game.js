@@ -20,6 +20,7 @@ import {
 } from "./scripts/config.js";
 import { buildWorld, FLOOR_TOP, TREAD } from "./scripts/layout.js";
 import { tableFor, weightTotal, oddsText, rollCrate, RARITY } from "./scripts/crates.js";
+import * as board from "./scripts/board.js";
 
 export const meta = {
   slug: "speed",
@@ -219,7 +220,8 @@ function buildActionButtons(ctx) {
   wrap.setAttribute("style", "position:fixed;left:12px;bottom:92px;z-index:40;display:flex;flex-direction:column;gap:8px;pointer-events:none;");
   const shopBtn = bigBtn("🛠 Upgrades", () => openShop(ctx));
   const treadBtn = bigBtn("⬆ Treadmill", () => buyNextTreadmill(ctx));
-  wrap.append(shopBtn, treadBtn);
+  const topBtn = bigBtn("🏆 Top 10", () => board.openPanel(ctx, save ? save.speed : 0));
+  wrap.append(shopBtn, treadBtn, topBtn);
   document.body.appendChild(wrap);
   actionButtons = { wrap, treadBtn };
   refreshActionButtons();
@@ -479,7 +481,8 @@ function activateAbility(ctx) {
     // type — publish/state is already forwarded). Others honour it if they are close.
     try {
       const net = ctx.services.net;
-      if (net && typeof net.publish === "function") net.publish({ jinx: { t: runT, x: p[0], z: p[2], r: ab.radius, d: ab.durS } });
+      lastJinx = { t: runT, x: p[0], z: p[2], r: ab.radius, d: ab.durS };
+      if (net && typeof net.publish === "function") net.publish(sharedState());
     } catch { /* offline: no one to jinx */ }
     for (let i = 0; i < world.zones.length; i++) {
       if (Math.hypot(p[0] - keeperPos[i][0], p[2] - keeperPos[i][1]) <= ab.radius) keeperStunUntil[i] = runT + ab.durS;
@@ -489,6 +492,20 @@ function activateAbility(ctx) {
   ctx.engine.audio.playSfx("sparkle");
   refreshAbilityButton();
   emitState(ctx);
+}
+
+// what the room sees from us: our Speed (for the room fallback of the TOP 10 board) + our last Jinx.
+// publish() replaces the whole state, so both always ride together.
+let lastJinx = null, pubAt = -1e9;
+function sharedState() {
+  const st = { speed: Math.floor(save ? save.speed : 0) };
+  if (lastJinx) st.jinx = lastJinx;
+  return st;
+}
+function publishSpeed(ctx) {
+  if (runT - pubAt < 5) return; // at most every 5 s: a climbing number must not flood the relay
+  pubAt = runT;
+  try { const net = ctx.services.net; if (net && typeof net.publish === "function") net.publish(sharedState()); } catch { /* offline */ }
 }
 
 // another player's Jinx: freeze our own movement briefly if we are close to its source.
@@ -629,6 +646,8 @@ export function init(ctx) {
     try { parts.create(def); live.set(def.id, def.id); } catch { /* one bad part is not a dead Place */ }
   }
   recolorTreadmill(ctx);
+  lastJinx = null; pubAt = -1e9;
+  try { board.init(ctx); } catch { /* the board is decor: never a dead Place */ }
 
   keeperPos = world.zones.map((_, i) => keeperHome(i));
   keeperStunUntil = world.zones.map(() => 0);
@@ -722,6 +741,8 @@ export function update(dt, ctx) {
     }
   }
 
+  try { board.update(ctx, save.speed); } catch { /* decor */ }
+  publishSpeed(ctx);
   if (runT - hudAt >= HUD_EVERY_S) { hudAt = runT; hud(ctx); refreshActionButtons(); refreshAbilityButton(); emitState(ctx); saveNow(ctx); }
 }
 
@@ -729,6 +750,7 @@ export function dispose(ctx) {
   for (const off of subs) { try { off(); } catch { /* already gone */ } }
   subs = [];
   removeCarryCrate(ctx);
+  try { board.dispose(ctx); } catch { /* gone */ }
   for (const node of [buffBar, actionButtons && actionButtons.wrap, abilityBtn]) {
     if (node && node.parentNode) node.parentNode.removeChild(node);
   }

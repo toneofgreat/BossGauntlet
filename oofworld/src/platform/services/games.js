@@ -16,11 +16,39 @@ function countMap(raw) {
   return out;
 }
 
+// Speed Simulator's TOP 10 SPEEDIEST board (2026-12-07). The relay has no /api/speed route and
+// cannot be redeployed right now, so this board rides the shared no-login store that already
+// runs the platyfy.com leaderboards (/platyfy-online.js, served from the site root), in its own
+// name space "oofsp:" so OofWorld names never collide with PLATYPUS names. Nothing personal is
+// sent: the player's OofWorld name, a random device id and the Speed number. Off platyfy (local
+// dev, file://) the library is not there and the board falls back to the players in the room.
+const SPEED_BOARD = "speed";
+function speedName(raw) {
+  let n = String(raw || "").replace(/[^A-Za-z0-9 _-]/g, "").trim().slice(0, 16).trim();
+  if (n.replace(/[^A-Za-z]/g, "").length < 2 || n.length < 3) n = "";
+  return n;
+}
+
 export function createGames(deps = {}) {
-  const d = { account: null, ...deps };
+  const d = { account: null, onlineLibUrl: null, ...deps };
 
   const account = () => d.account;
   const available = () => !!(account() && account().available());
+
+  let speedLib = null;
+  function speedOnline() {
+    if (!speedLib) {
+      speedLib = (async () => {
+        if (typeof location === "undefined" || !/^https?:$/.test(location.protocol)) return null;
+        // only where the library is served (platyfy.com), or a test that serves it and asks with ?pfolib=1
+        if (!d.onlineLibUrl && !/(^|\.)platyfy\.com$/.test(location.hostname) && !/[?&]pfolib=1\b/.test(location.search)) return null;
+        const url = d.onlineLibUrl || new URL("/platyfy-online.js", location.origin).href;
+        const m = await import(/* @vite-ignore */ url);
+        return m && typeof m.createPlatyfyOnline === "function" ? m.createPlatyfyOnline({ prefix: "oofsp:" }) : null;
+      })().catch(() => null);
+    }
+    return speedLib;
+  }
 
   async function call(path, body, method) {
     if (!available()) throw new Error("No server configured");
@@ -86,6 +114,35 @@ export function createGames(deps = {}) {
       if (!acc || !acc.signedIn()) return null; // nothing to attach the row to
       return call("/api/battles/score", { token: acc.token(), kills, swords });
     },
+    // Speed Simulator's TOP 10 SPEEDIEST -> { rows:[{ rank, name, value, me }], me:{ rank, value }|null } | null
+    async speedTop() {
+      const o = await speedOnline();
+      if (!o) return null;
+      const r = await o.getTop(SPEED_BOARD, 10);
+      return r && (r.ok || r.stale) ? { rows: r.rows || [], me: r.me || null } : null;
+    },
+    // claims the player's best Speed under their OofWorld name -> { ok, rank } | { ok:false, reason }
+    async speedScore(speed, rawName) {
+      const o = await speedOnline();
+      if (!o) return { ok: false, reason: "offline" };
+      const v = Math.floor(Number(speed) || 0);
+      if (!(v > 0)) return { ok: false, reason: "invalid" };
+      const want = speedName(rawName), cur = o.getName();
+      let name = want || cur || "Speed Runner";
+      // already given "<name>123" after a clash: keep using it instead of claiming new digits each time
+      if (want && cur && cur !== want && o.isClaimed() && cur.slice(0, 13) === want.slice(0, 13) && /\d+$/.test(cur)) name = cur;
+      let r = await o.submitScore(SPEED_BOARD, v, { name, max: 1e300 });
+      // the same name on another device (or another player's guest name): keep it readable, add digits
+      if (!r.ok && r.reason === "taken") {
+        const base = name.slice(0, 13);
+        for (let i = 0; i < 3 && !r.ok && r.reason === "taken"; i++) {
+          name = base + (10 + Math.floor(Math.random() * 990));
+          r = await o.submitScore(SPEED_BOARD, v, { name, max: 1e300 });
+        }
+      }
+      return r;
+    },
+
     // Find The Cats' Top 10: most cats found.
     async catsTop() {
       const acc = account();
