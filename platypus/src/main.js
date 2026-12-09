@@ -7,7 +7,7 @@ import { createAudio } from "./audio.js";
 import { createFx } from "./fx.js";
 import { createUI } from "./ui.js";
 import { createCinema } from "./cinema.js";
-import { createProgress, LEVEL_COUNT, ITEMS as PITEMS } from "./progress.js";
+import { createProgress, LEVEL_COUNT, ITEMS as PITEMS, A2_FIRST, isA2 } from "./progress.js";
 import { extendUI } from "./hud.js";
 import { createServices } from "./services.js";
 import { createMusic } from "./music.js";
@@ -43,6 +43,10 @@ const LOADERS = [
   () => import("./levels/level15.js"),
   () => import("./levels/level16.js"),
   () => import("./levels/level17.js"),
+  // AREA 2 (STORY7.md / AREA2.md): the new platypus's story; n 18-20 are shown as "AREA 2 · LEVEL 1-3"
+  () => import("./levels/level18.js"),
+  () => import("./levels/level19.js"),
+  () => import("./levels/level20.js"),
 ];
 // MINIGAMES.md A4: the ten minigames (src/minigames/mgN.js, the level contract). A minigame runs under the id
 // MG_BASE + m (activeN, the run timer, the result board), so nothing indexed by a level number ever sees it.
@@ -543,7 +547,7 @@ function boot() {
   function cosPolicy(id) {
     if (isArena(id)) return "all";
     if (isMg(id)) return id - MG_BASE <= 5 ? "all" : "none";
-    if (id === 17 || !(id >= 1)) return "none";
+    if (id === 17 || isA2(id) || !(id >= 1)) return "none"; // AREA 2: you are a different platypus
     return (id >= 9 && id <= 13) || id === 16 ? "gear" : "all";
   }
   function applyLook(where) {
@@ -1394,6 +1398,7 @@ function boot() {
     svc.reset();
     resetPlayer();
     platypus.group.visible = false;
+    if (platypus.setLook) platypus.setLook(null); // AREA 2 levels make the player a different platypus
     music.stop(0.6);
     fx.clear(true);
     if (audio.stopAll) audio.stopAll(); else audio.stopAmbience();
@@ -1406,6 +1411,7 @@ function boot() {
     setWorld(null);
   }
   // ---- the run (LEVELS3.md A2): timer, personal best, leaderboard submission ----
+  const A2_BOARD_OFF = 3; // AREA 2 level n (18-20) posts to board n + 3 (21-23): boards 18 / 19 are taken just below
   const BOARD_17 = 18, BOARD_17_5 = 19; // ui.js: board 18 is shown as "Level 17" (beat yourself, won1), 19 as "Level 17.5" (Level 16 secret: the hidden baby)
   let runBegan = false, resultOnCard = false, deferredSubmit = null, runResult = null;
   function submitRun(r) {
@@ -1439,7 +1445,7 @@ function boot() {
       r = { level: n, ms, pb: false, practice, rank: 0, ending: pending.name, noBoard: true };
     } else {
       // Level 17 (won1: the scarred self, then the clean one) is board 18; Level 16's secret ending (the hidden baby) is "17.5"
-      const board = n === 17 ? BOARD_17 : n === 16 && pending && pending.name === "secret" ? BOARD_17_5 : n;
+      const board = n === 17 ? BOARD_17 : n === 16 && pending && pending.name === "secret" ? BOARD_17_5 : isA2(n) ? n + A2_BOARD_OFF : n;
       const pb = !practice && progress.setBest(board, ms);
       r = { level: n, board, ms, pb, practice, rank: live ? undefined : 0 };
       if (pending) r.ending = pending.name;
@@ -1484,10 +1490,13 @@ function boot() {
     const first = progress.beaten.indexOf(true) < 0;
     wonN = activeN;
     wonBadge = 0;
+    const a2Was = progress.isUnlocked(A2_FIRST);
     if (pending) {
       if (progress.setEnding(activeN, pending.name) && BADGE[activeN] === pending.name) wonBadge = activeN;
       wonUnlock = progress.beat(activeN, { beat: pending.beat !== false, unlock: pending.unlock !== false });
     } else wonUnlock = progress.beat(activeN);
+    // AREA 2 opens with Level 17.5 (Level 16's secret ending): its first circle plays the unlock animation
+    if (!wonUnlock && !a2Was && progress.isUnlocked(A2_FIRST)) wonUnlock = A2_FIRST;
     if (first && progress.beaten.indexOf(true) >= 0) sui.firstWin();
   }
   // ctx.setEnding(name, { unlock = true, board = true, beat = true }): call once, before the level's end card
@@ -1679,7 +1688,7 @@ function boot() {
         ui.showRunClock(m <= 5, progress.mg.best(m));
       } else {
         if (online.enabled) online.startRun(n, hard);
-        ui.showRunClock(n !== 4, progress.best(n === 17 ? 18 : n));
+        ui.showRunClock(n !== 4, progress.best(n === 17 ? 18 : isA2(n) ? n + A2_BOARD_OFF : n));
       }
       ui.setRunClock(0);
       L.start();
@@ -1916,7 +1925,9 @@ function boot() {
     arenaOpts,
     isMg, isArena,
     unlock(n) { runTimer.markAssisted(); progress.unlock(n); if (mode === "menu") ui.showMenu(progress); },
-    unlockAll() { runTimer.markAssisted(); progress.unlock(LEVEL_COUNT); if (mode === "menu") ui.showMenu(progress); },
+    unlockAll() { runTimer.markAssisted(); progress.unlock(LEVEL_COUNT); progress.setFlag(A2_FIRST, "open", 1); if (mode === "menu") ui.showMenu(progress); },
+    // AREA 2 only (tests): open Area 2 level 1 without the 17.5 ending; openA2(true) also ticks 18 and 19
+    openA2(all) { runTimer.markAssisted(); progress.setFlag(A2_FIRST, "open", 1); if (all) { progress.beat(18); progress.beat(19); } if (mode === "menu") ui.showMenu(progress); },
     resetProgress() { progress.reset(); if (mode === "menu") ui.showMenu(progress); },
     level() { return active; },
     quit() { leave(false); },

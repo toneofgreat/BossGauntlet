@@ -722,6 +722,16 @@ export function createPlatypus(THREE, opts) {
   if (opts.fur !== undefined && opts.fur !== null) { hexLin(opts.fur, H3); furTint.set(H3[0] / lin(0.34), H3[1] / lin(0.23), H3[2] / lin(0.145)); }
   if (opts.belly !== undefined && opts.belly !== null) { hexLin(opts.belly, H3); bellyTint.set(H3[0] / lin(0.82), H3[1] / lin(0.72), H3[2] / lin(0.56)); }
   if (opts.bill !== undefined && opts.bill !== null) { hexLin(opts.bill, H3); billTint.set(H3[0] / lin(0.17), H3[1] / lin(0.175), H3[2] / lin(0.2)); }
+  // AREA 2: the player can become a different platypus for a level. setLook({ fur, belly, bill }) (hex, any of them;
+  // omitted = this instance's own) / setLook(null) = back to its own look. Only uniforms change: no recompile.
+  const ownTint = [furTint.clone(), bellyTint.clone(), billTint.clone()];
+  function setLook(o) {
+    furTint.copy(ownTint[0]); bellyTint.copy(ownTint[1]); billTint.copy(ownTint[2]);
+    if (!o) return;
+    if (o.fur != null) { hexLin(o.fur, H3); furTint.set(H3[0] / lin(0.34), H3[1] / lin(0.23), H3[2] / lin(0.145)); }
+    if (o.belly != null) { hexLin(o.belly, H3); bellyTint.set(H3[0] / lin(0.82), H3[1] / lin(0.72), H3[2] / lin(0.56)); }
+    if (o.bill != null) { hexLin(o.bill, H3); billTint.set(H3[0] / lin(0.17), H3[1] / lin(0.175), H3[2] / lin(0.2)); }
+  }
 
   // ---------------------------------------------------------------------------------------------
   // Materials
@@ -1141,6 +1151,7 @@ export function createPlatypus(THREE, opts) {
     setWet,
     // extras
     variant,
+    setLook,
     scale: SC,
     get currentPose() { return poseName; },
     get sleeping() { return sleepOn; },

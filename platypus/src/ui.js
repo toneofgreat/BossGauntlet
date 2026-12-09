@@ -22,7 +22,9 @@ export function createUI() {
     combo: $("combo"), comboX: $("comboX"), comboL: $("comboL"), floats: $("floats"), beat: $("beat"), beatHit: $("beatHit"),
     action: $("action"), actionKey: $("actionKey"), actionTxt: $("actionTxt"), tricks: $("tricks"),
     btnSlap: $("btnSlap"), btnHold: $("btnHold"), who: document.querySelector("#bubble .who"),
-    lvl: Array.prototype.slice.call(document.querySelectorAll("#levels .lvl")), trk: [], // the 17 level circles only (MINIGAMES.md A1)
+    // the 17 level circles + AREA 2's three (level ids 18-20, in #a2s; the SOON disc is not a button), never the minigames
+    lvl: Array.prototype.slice.call(document.querySelectorAll("#levels .lvl, #a2s button.lvl")), trk: [],
+    a2: document.getElementById("pageA2"), a2Tip: document.getElementById("a2Tip"),
     mg: Array.prototype.slice.call(document.querySelectorAll("#mgs .mgc")), scroll: $("menuScroll"), pageMg: $("pageMg"), mgTip: $("mgTip"), mgHint: $("mgHint"),
   };
   const restart = (node, cls) => { node.classList.remove(cls); void node.offsetWidth; node.classList.add(cls); };
@@ -36,13 +38,14 @@ export function createUI() {
 
   // ---------- level select ----------
   let levelCb = null, lockedCb = null, ready = false, menuOpen = true;
-  const prog = { unlocked: 1, beaten: el.lvl.map(() => false) };
+  const prog = { unlocked: 1, beaten: el.lvl.map(() => false), open: el.lvl.map(() => false) };
+  const lvName = (n) => (n >= 18 ? "area 2 level " + (n - 17) : "level " + n);
   function paintMenu(unlockN) {
     for (let i = 0; i < el.lvl.length; i++) {
       const b = el.lvl[i], n = i + 1;
       b.disabled = !ready;
       b.classList.remove("picked", "nope", "unlocking");
-      b.classList.toggle("locked", n > prog.unlocked || n === unlockN);
+      b.classList.toggle("locked", !prog.open[i] || n === unlockN);
       b.classList.toggle("beaten", !!prog.beaten[i]);
     }
   }
@@ -52,7 +55,9 @@ export function createUI() {
       if (b.disabled || !menuOpen) return;
       if (b.classList.contains("locked")) {
         restart(b, "nope");
-        el.startTip.textContent = "beat level " + (n - 1) + " to unlock level " + n;
+        const why = n === 18 ? "beat level 17.5 (the secret ending of level 16) to unlock area 2" : "beat " + lvName(n - 1) + " to unlock " + lvName(n);
+        el.startTip.textContent = why;
+        if (n >= 18 && el.a2Tip) el.a2Tip.textContent = why.charAt(0).toUpperCase() + why.slice(1);
         if (lockedCb) lockedCb(n);
         return;
       }
@@ -72,6 +77,9 @@ export function createUI() {
   function showMenu(p, o) {
     prog.unlocked = p.unlocked;
     for (let i = 0; i < prog.beaten.length; i++) prog.beaten[i] = !!p.beaten[i];
+    // AREA 2 circles are not part of the 1..unlocked chain: ask the progress object per circle
+    for (let i = 0; i < prog.open.length; i++) prog.open[i] = p.isUnlocked ? !!p.isUnlocked(i + 1) : i + 1 <= p.unlocked;
+    if (el.a2Tip) el.a2Tip.textContent = prog.open[17] ? "The new platypus's story" : "Beat Level 17.5 to unlock a new story";
     const un = (o && o.unlock) || 0;
     menuOpen = true;
     paintMenu(un);
@@ -86,7 +94,11 @@ export function createUI() {
         b.classList.remove("locked");
         b.classList.add("unlocking");
         if (o.onUnlock) o.onUnlock(un);
-        el.startTip.textContent = "level " + un + " unlocked";
+        el.startTip.textContent = lvName(un) + " unlocked";
+        if (un >= 18) {
+          if (el.a2Tip) el.a2Tip.textContent = un === 18 ? "NEW! A new story unlocked" : "Area 2 Level " + (un - 17) + " unlocked";
+          try { b.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { /* ignore */ }
+        }
       });
       at(2.6, () => { el.lvl[un - 1].classList.remove("unlocking"); });
     }
@@ -696,8 +708,9 @@ export function createUI() {
 // deps: { progress, online, checkName, nameHint, randomName, formatMs, click() }
 // =====================================================================================================
 const TAB_COLOR = ["#9aa0ad", "#3c8cff", "#3c8cff", "#3c8cff", "#eef1f8", "#2fb466", "#2fb466", "#2fb466", "#e2463c", "#e2463c", "#e8b23a", "#ff6a1a", "#8b4dff",
-  "#ff8fb1", "#18c8d8", "#7f8f3a", "#c9c9d6", "#ffd24a"];
-const TAB_DARK = [false, false, false, false, true, false, false, false, false, false, true, false, false, false, false, false, true, true];
+  "#ff8fb1", "#18c8d8", "#7f8f3a", "#c9c9d6", "#ffd24a",
+  "#3c9a50", "#d68c36", "#dc1e28"]; // AREA 2 levels 1-3 (tabs 19-21 = boards 21-23)
+const TAB_DARK = [false, false, false, false, true, false, false, false, false, false, true, false, false, false, false, false, true, true, false, false, false];
 const TAB_COUNT = TAB_COLOR.length; // one board per level circle (LEVELS4.md A2) + board 18 = "Level 17.5"
 // MINIGAMES.md A5: the ten minigame boards (tab ids 101-110), circle colours, units
 const MG_N = 10;
@@ -705,10 +718,11 @@ const MG_COLOR = ["#7f8f3a", "#2fb466", "#18c8d8", "#8b4dff", "#e8b23a", "#e2463
 const MG_DARK = [false, false, false, false, true, false, false, false, false, false];
 const MG_UNIT = ["time", "time", "time", "time", "time", "coins", "coins", "coins", "smacked", "plants"];
 const MG_SHORT = ["Zap the Army", "Platypus World", "Planet + Moon", "Gods & Beasts", "The Universe", "Defend 1–10", "Defend 11–20", "Defend 21–30", "Zombie Smack", "Cursed Garden"];
-const tabName = (n) => (n === 18 ? "17.5" : String(n));
-// tab 17 shows board 18 (Level 17 beaten the secret way), tab 18 ("17.5") shows board 19 (Level 16's secret ending)
-const tabBoard = (n) => (n === 17 ? 18 : n === 18 ? 19 : n);
-const boardTab = (b) => (b === 18 ? 17 : b === 19 ? 18 : b === 17 ? 17 : b);
+const tabName = (n) => (n === 18 ? "17.5" : n >= 19 ? "Area 2 Level " + (n - 18) : String(n));
+// tab 17 shows board 18 (Level 17 beaten the secret way), tab 18 ("17.5") shows board 19 (Level 16's secret ending);
+// tabs 19-21 = AREA 2 levels 1-3 = level ids 18-20 = boards 21-23 (main.js A2_BOARD_OFF)
+const tabBoard = (n) => (n === 17 ? 18 : n === 18 ? 19 : n >= 19 ? n + 2 : n);
+const boardTab = (b) => (b === 18 ? 17 : b === 19 ? 18 : b >= 21 && b <= 23 ? b - 2 : b);
 // the circle badges of LEVELS4.md A2: level -> [ending, class, aria-label]
 const BADGES = { 16: ["secret", "hatOn", "Level 16, secret ending found, Level 17.5 award earned"], 17: ["won1", "starOn", "Level 17, beat yourself the secret way"] };
 const PLATY_SVG = '<svg viewBox="0 0 104 64" aria-hidden="true"><ellipse cx="52" cy="58" rx="34" ry="4" fill="#ece9f5"/>' +
@@ -873,7 +887,7 @@ export function extendMenu(ui, deps) {
   for (let m = 1; m <= MG_N; m++) TAB_IDS.push(100 + m);
   const validTab = (n) => (n >= 1 && n <= TAB_COUNT) || (n > 100 && n <= 100 + MG_N);
   for (let n = 1; n <= TAB_COUNT; n++) {
-    const b = mk(tabsEl, "button", { cls: "btab" + (TAB_DARK[n - 1] ? " dk" : ""), type: "button", role: "tab", "aria-label": n === 4 ? "Level 4 coins" : "Level " + tabName(n) }, n === 4 ? "&#129689;4" : n === 18 ? "&#127942;17.5" : String(n));
+    const b = mk(tabsEl, "button", { cls: "btab" + (TAB_DARK[n - 1] ? " dk" : ""), type: "button", role: "tab", "aria-label": n === 4 ? "Level 4 coins" : "Level " + tabName(n) }, n === 4 ? "&#129689;4" : n === 18 ? "&#127942;17.5" : n >= 19 ? "A2·" + (n - 18) : String(n));
     b.style.setProperty("--tc", TAB_COLOR[n - 1]);
     b.dataset.n = n;
     b.addEventListener("click", () => { click(); showTab(n); });
@@ -939,7 +953,7 @@ export function extendMenu(ui, deps) {
     try { tabEl(n).scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) { /* ignore */ }
     mine.textContent = myBest(n);
     const title = '<div class="btitle">' + (n > 100 ? mgBoardTitle(n - 100) : n === 4 ? "Level 4: most coins in one show" : n === 16 ? "Level 16: fastest times (normal ending)"
-      : n === 17 ? "Level 17: fastest times (beat yourself, then the clean you)" : n === 18 ? "Level 17.5: fastest times (Level 16 secret: the hidden baby)" : "Level " + n + ": fastest times") + "</div>";
+      : n === 17 ? "Level 17: fastest times (beat yourself, then the clean you)" : n === 18 ? "Level 17.5: fastest times (Level 16 secret: the hidden baby)" : n >= 19 ? "Area 2, Level " + (n - 18) + ": fastest times" : "Level " + n + ": fastest times") + "</div>";
     if (n > 100 ? !online.mgBoardsOn : !online.enabled) {
       body.innerHTML = title + '<div class="bnote off">' + PLATY_SVG + "<b>Leaderboards coming soon</b>Your own best is saved below.</div>";
       return;
@@ -1094,7 +1108,7 @@ export function extendMenu(ui, deps) {
   function patchRunResult(p) { if (!result) return; for (const k in p) result[k] = p[k]; paintResult(); }
   function showRunCard(on, secs) {
     if (on && result) {
-      runCardTtl.textContent = result.mg ? "MINIGAME " + result.mg : "LEVEL " + (result.board === 19 ? "17.5" : result.level) + (result.l4 && result.hard ? " HARD" : result.ending === "secret" ? " SECRET ENDING" : "");
+      runCardTtl.textContent = result.mg ? "MINIGAME " + result.mg : (result.level >= 18 ? "AREA 2 · LEVEL " + (result.level - 17) : "LEVEL " + (result.board === 19 ? "17.5" : result.level)) + (result.l4 && result.hard ? " HARD" : result.ending === "secret" ? " SECRET ENDING" : "");
       runCard.classList.add("on");
       cardT = secs || 10;
       placeRunCard(); setTimeout(placeRunCard, 700); // (again once the menu has settled)
@@ -1110,7 +1124,7 @@ export function extendMenu(ui, deps) {
     const hits = () => {
       const r = runCard.getBoundingClientRect();
       let n = 0;
-      for (const c of document.querySelectorAll("#mgs .mgc, #levels .lvl")) {
+      for (const c of document.querySelectorAll("#mgs .mgc, #levels .lvl, #a2s .lvl")) {
         const b = c.getBoundingClientRect();
         if (!b.width || b.top < band || b.top > innerHeight) continue; // (circles dimmed under the fixed buttons do not count)
         if (r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top) n++;

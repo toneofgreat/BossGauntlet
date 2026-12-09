@@ -34,12 +34,20 @@ export const INV_LIVE_RELEASED = true, ARENA_LIVE_RELEASED = true;
 const ON_LIVE = typeof location !== "undefined" && /platyfy.com$/.test(location.hostname);
 const INV_RELEASED = ON_LIVE ? INV_LIVE_RELEASED : true, ARENA_RELEASED = ON_LIVE ? ARENA_LIVE_RELEASED : true;
 
-export const LEVEL_COUNT = 17;
+export const LEVEL_COUNT = 20;
+// AREA 2 (STORY7.md / AREA2.md): levels 18-20 are the new platypus's story. They are NOT part of the 1-17 chain:
+// Area 2 Level 1 (n 18) opens with Level 16's SECRET ending (= "Level 17.5"), each Area 2 level opens the next.
+// MAIN_COUNT caps the old chain so beating 17 never opens 18. On platyfy.com A2_LIVE_RELEASED = how many are out.
+export const MAIN_COUNT = 17, A2_FIRST = 18, A2_COUNT = 3;
+export const A2_LIVE_RELEASED = 3;
+export const isA2 = (n) => n >= A2_FIRST && n < A2_FIRST + A2_COUNT;
+export const a2Name = (n) => "AREA 2 · LEVEL " + (n - MAIN_COUNT);
 // Levels go live on platyfy one at a time as each is finished; everywhere else (local testing) all are open.
 // LEVELS4.md A1 / D3: stays 13 until the lead raises it to 14, 15, 16, 17, one release at a time.
 const LIVE_RELEASED = 17;
 const END_RE = /^[a-z0-9_]{1,20}$/i; // "end_" + this stays inside the save's 24-character flag names
-const RELEASED = (typeof location !== "undefined" && /platyfy.com$/.test(location.hostname)) ? LIVE_RELEASED : LEVEL_COUNT;
+const RELEASED = (typeof location !== "undefined" && /platyfy.com$/.test(location.hostname)) ? LIVE_RELEASED : MAIN_COUNT;
+const A2_RELEASED = (typeof location !== "undefined" && /platyfy.com$/.test(location.hostname)) ? A2_LIVE_RELEASED : A2_COUNT;
 export const L4_HARD_WINS = 5;
 // MINIGAMES (MINIGAMES.md A2): released on platyfy one at a time by the lead; 0 = the whole section is hidden there.
 export const MG_LIVE_RELEASED = 10;
@@ -59,9 +67,16 @@ export function createProgress(store) {
     const doc = d();
     let un = doc.p.un;
     // a level beaten before the next one was released still opens it once it is
-    const hb = doc.p.bt.lastIndexOf("1") + 1;
+    const hb = doc.p.bt.slice(0, MAIN_COUNT).lastIndexOf("1") + 1;
     if (hb + 1 > un) un = hb + 1;
     return Math.max(1, Math.min(RELEASED, un));
+  }
+  // AREA 2: derived, never stored (so every old save, copy and save link just works)
+  function a2Open(n) {
+    if (!isA2(n) || n - MAIN_COUNT > A2_RELEASED) return false;
+    if (beatenAt(d(), n - 1)) return true;
+    // "18.open" = the debug seam's unlockAll (tests); real players open it only with the 17.5 (16 secret) ending
+    return n === A2_FIRST ? !!(d().fl["16.end_secret"] || d().fl["18.open"]) : beatenAt(d(), n - 2);
   }
   function endingsOf(n) {
     const out = [], pre = n + ".end_", fl = d().fl;
@@ -292,21 +307,24 @@ export function createProgress(store) {
     store: S,
     get unlocked() { return effUnlocked(); },
     get beaten() { for (let i = 0; i < LEVEL_COUNT; i++) beatenArr[i] = beatenAt(d(), i); return beatenArr; },
-    isUnlocked(n) { return n >= 1 && n <= effUnlocked(); },
+    isUnlocked(n) { return isA2(n) ? a2Open(n) : n >= 1 && n <= effUnlocked(); },
+    isA2,
     isBeaten(n) { return n >= 1 && beatenAt(d(), n - 1); },
     // marks level n beaten; returns the level number that this newly unlocked (0 if none).
     // o (LEVELS4.md A4, optional): { beat: false } = not marked beaten (no tick); { unlock: false } = the next level is
     // not opened. Either way the level counts as finished (its "continue" place is cleared). No o = the old behaviour.
     beat(n, o) {
       const mark = !(o && o.beat === false), open = !(o && o.unlock === false);
-      const before = effUnlocked();
+      const before = effUnlocked(), a2Before = isA2(n + 1) && a2Open(n + 1);
       const first = d().p.bt.indexOf("1") < 0;
       S.update((doc) => {
         if (mark) setBeaten(doc, n - 1);
-        if (open) doc.p.un = Math.max(doc.p.un, n + 1); // raw: Level 14 opens by itself the day it is released
+        // raw: Level 14 opens by itself the day it is released. Area 2 levels never touch un (their unlock is derived)
+        if (open && !isA2(n)) doc.p.un = Math.max(doc.p.un, Math.min(MAIN_COUNT, n + 1));
         if (doc.cur && doc.cur.lv === n) { doc.cur = null; doc.curT = Date.now(); }
       }, { durable: true, cloud: "now" });
       if (first && mark) S.persist();
+      if (isA2(n)) return !a2Before && isA2(n + 1) && a2Open(n + 1) ? n + 1 : 0;
       const after = effUnlocked();
       return after > before && after === n + 1 ? n + 1 : 0;
     },

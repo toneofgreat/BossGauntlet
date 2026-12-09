@@ -56,7 +56,7 @@ export function createPlaceholderLevel(ctx, o) {
   }
 
   function start() {
-    cinema.titleCard({ kicker: "LEVEL " + o.n, title: o.title }, () => {
+    cinema.titleCard({ kicker: o.kicker || "LEVEL " + o.n, title: o.title }, () => {
       if (!o.wake) { cinema.fade("clear", 1.4); play(); return; }
       // first-person wake-up: one eye opens, then a short letterboxed look around
       platypus.billTip.getWorldPosition(eyePos);
@@ -93,7 +93,7 @@ export function createPlaceholderLevel(ctx, o) {
     // o.endCard: text, or a function returning [text, sub] (it may read ctx.ending); o.endHold: seconds (2.5)
     const ec = typeof o.endCard === "function" ? o.endCard() : o.endCard ? [o.endCard, ""] : null;
     if (ec) cinema.endCard(ec[0], { hold: o.endHold || 2.5, sub: ec[1] || "" }, go);
-    else ui.showComplete({ kicker: "LEVEL " + o.n, title: "COMPLETE", sub: "", button: "Continue" }, go);
+    else ui.showComplete({ kicker: o.kicker || "LEVEL " + o.n, title: "COMPLETE", sub: "", button: "Continue" }, go);
   }
 
   return {
