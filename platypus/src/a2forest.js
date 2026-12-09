@@ -540,8 +540,9 @@ export function createA2Forest(ctx) {
       if (gate.id !== id) {
         gate.id = id; gate.k = 0;
         for (let i = 0; i < 2; i++) {
-          const z = c.z + (i ? 1 : -1) * c.r * 0.96, x = pathX(z), dz = 0.5, dx = pathX(z + dz) - pathX(z - dz);
-          gate.pts[i].x = x; gate.pts[i].z = z; gate.pts[i].yaw = Math.atan2(dx, 2 * dz) + Math.PI / 2;
+          // across the path: the hedge's long axis is its local x -> (cos yaw, -sin yaw), perpendicular to the path (dx, 1)
+          const z = c.z + (i ? 1 : -1) * (c.r + 0.4), x = pathX(z), dz = 0.5, dx = pathX(z + dz) - pathX(z - dz);
+          gate.pts[i].x = x; gate.pts[i].z = z; gate.pts[i].yaw = Math.atan2(dx, 2 * dz);
         }
       }
       gate.to = 1;
@@ -577,6 +578,17 @@ export function createA2Forest(ctx) {
     if (gate.k !== gate.to) {
       gate.k = gate.to > gate.k ? Math.min(gate.to, gate.k + dt * 1.6) : Math.max(gate.to, gate.k - dt * 1.2);
       if (gate.k <= 0 && gate.to === 0) { hedges.count = 0; gate.id = null; } else placeGate();
+    }
+    // a hedge never blocks the view: it fades when the camera comes within 3.5 m of it (distance to its 9 m span)
+    if (hedges.count && cam) {
+      let dmin = 1e9;
+      for (let i = 0; i < 2; i++) {
+        const q = gate.pts[i], ax = Math.cos(q.yaw), az = -Math.sin(q.yaw), rx = cam.position.x - q.x, rz = cam.position.z - q.z;
+        const along = clamp(rx * ax + rz * az, -4.5, 4.5), d = Math.hypot(rx - ax * along, rz - az * along);
+        if (d < dmin) dmin = d;
+      }
+      const op = clamp((dmin - 1.2) / 2.3, 0.15, 1), hm = hedges.material;
+      if (Math.abs(hm.opacity - op) > 0.01) { hm.opacity = op; const tr = op < 0.99; if (hm.transparent !== tr) { hm.transparent = tr; hm.depthWrite = !tr; hm.needsUpdate = true; } }
     }
     if (world.pushed > 0) world.pushed -= dt;
     if (active) {

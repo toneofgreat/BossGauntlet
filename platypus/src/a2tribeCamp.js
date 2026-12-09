@@ -196,7 +196,10 @@ export function createTribeCamp(ctx, world) {
       crowd.set(FOLK.PUP0 + i, p.x, p.y, p.z, p.yaw, 0.36, PUP_TINT[i]); crowd.fade(FOLK.PUP0 + i, 1); pupAnim(i, "idle");
     }
   }
-  function pupsAt(mode, x, z) { for (const p of pups) { p.mode = mode; p.ax = x; p.az = z; } }
+  // modes: follow (a line behind pupLead), nest (wriggling on the moss in the bowl), pose (a row at x, z facing yaw,
+  // hopping one after another: the "look at them" shot), feast (dancing round a point)
+  let poseYaw = 0;
+  function pupsAt(mode, x, z, yaw) { if (typeof yaw === "number") poseYaw = yaw; for (const p of pups) { p.mode = mode; p.ax = x; p.az = z; } }
   function updatePups(dt) {
     const L = pupLead;
     for (let i = 0; i < 3; i++) {
@@ -205,22 +208,33 @@ export function createTribeCamp(ctx, world) {
       if (p.mode === "follow" && L) {
         const prev = i === 0 ? L : pups[i - 1];
         tx = prev.x; tz = prev.z; keep = i === 0 ? 0.9 : 0.55;
+      } else if (p.mode === "pose") {
+        const side = i - 1, fwd = i === 1 ? 0.14 : 0;
+        tx = p.ax + Math.cos(poseYaw) * side * 0.46 + Math.sin(poseYaw) * fwd; tz = p.az - Math.sin(poseYaw) * side * 0.46 + Math.cos(poseYaw) * fwd; keep = 0.03;
       } else if (p.mode === "nest" || p.mode === "feast") {
-        const a = i * 2.1 + (p.mode === "feast" ? U.t * 0.8 : 0); tx = p.ax + Math.sin(a) * 0.55; tz = p.az + Math.cos(a) * 0.55; keep = 0.05;
+        const a = i * 2.1 + (p.mode === "feast" ? U.t * 0.8 : 0), r = p.mode === "nest" ? 0.2 : 0.55; tx = p.ax + Math.sin(a) * r; tz = p.az + Math.cos(a) * r; keep = 0.05;
       } else { tx = p.x; tz = p.z; keep = 1; }
       const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
       let moving = false;
       if (d > keep) {
         const sp = Math.min(d - keep, (d > 2.5 ? 4.2 : 2.6) * dt);
-        p.yaw += clamp(angDiff(Math.atan2(dx, dz), p.yaw), -9 * dt, 9 * dt);
-        p.x += (dx / d) * sp; p.z += (dz / d) * sp; moving = sp > 0.3 * dt;
+        moving = sp > 0.3 * dt;
+        if (moving) p.yaw += clamp(angDiff(Math.atan2(dx, dz), p.yaw), -9 * dt, 9 * dt);   // (no turning on the last creep)
+        p.x += (dx / d) * sp; p.z += (dz / d) * sp;
       }
       if (d > 9) { p.x = tx - (dx / d) * 1.5; p.z = tz - (dz / d) * 1.5; }
       const fl = world.waterAt(p.x, p.z) - 0.1, g = gy(p.x, p.z);
       p.hop += dt * (moving ? 11 : 0);
-      p.y = Math.max(g, fl) + (moving ? Math.abs(Math.sin(p.hop)) * 0.07 : 0) + (p.mode === "feast" ? Math.max(0, Math.sin(U.t * 7 + i * 2)) * 0.12 : 0);
+      let lift = 0;
+      if (p.mode === "nest") lift = 0.15 + Math.max(0, Math.sin(U.t * 6 + i * 2.1)) * 0.05;            // on the moss, wriggling
+      else if (p.mode === "pose" && !moving) {
+        p.yaw += clamp(angDiff(poseYaw, p.yaw), -5 * dt, 5 * dt);
+        const ph = (((U.t * 1.4 - i * 0.3) % 1) + 1) % 1;                                              // hop in turn: 1, 2, 3
+        lift = ph < 0.28 ? Math.sin((ph / 0.28) * Math.PI) * 0.15 : 0;
+      }
+      p.y = Math.max(g, fl) + lift + (moving ? Math.abs(Math.sin(p.hop)) * 0.07 : 0) + (p.mode === "feast" ? Math.max(0, Math.sin(U.t * 7 + i * 2)) * 0.12 : 0);
       pupAnim(i, p.mode === "feast" ? "cheer" : moving ? "run" : "idle");
-      crowd.set(FOLK.PUP0 + i, p.x, p.y, p.z, p.yaw, 0.36, PUP_TINT[i]);
+      crowd.set(FOLK.PUP0 + i, p.x, p.y, p.z, p.yaw, p.mode === "follow" ? 0.36 : 0.5, PUP_TINT[i]);
     }
   }
 

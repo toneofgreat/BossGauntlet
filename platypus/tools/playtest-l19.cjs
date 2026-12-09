@@ -331,8 +331,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await skipUntil((q) => q.step === "eggs" && q.sub === "warm" && q.player.enabled && !q.playing, 30000, "eggs laid");
     await shot("eggs-laid");
     await useAt(p.NEST, /^Keep the eggs warm$/, "warm", { stop: 1.4 });
-    await sleep(14000); await shot("hatching");
-    await sleep(5000); await shot("pups");
+    // the hatch (close on the nest), then the family portrait (pups lined up in front, dad and Kiri either side)
+    await waitFor((q) => q.pups >= 2, 25000, "hatching"); await sleep(500); await shot("hatching");
+    await sleep(4000); await shot("pups");
+    log("  pups " + JSON.stringify(await L19("return L.camp.pups.map((p) => [p.mode, +p.yaw.toFixed(2), +p.x.toFixed(2), +p.z.toFixed(2), p.anim]);")));
+    await sleep(2200); await shot("pups-2");
   }
   async function playFood() {
     await ready("food");

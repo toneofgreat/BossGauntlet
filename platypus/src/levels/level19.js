@@ -683,10 +683,18 @@ export function createLevel(ctx) {
     setAct(null); clearGoal(); ui.objectiveDone();
     player.enabled = false;
     const g = gen, N = W.NEST, y = gy(N.x, N.z);
-    player.walkTo(N.x - 0.75, N.z + 0.35, { speed: 0.5, face: 2.0 });
+    // the family portrait: the camera looks at the nest with the big tree behind it; dad on the left, Kiri on the right,
+    // the pups climb out to the front and hop for the camera
+    const T = W.NEST_TREE, dl = Math.hypot(N.x - T.x, N.z - T.z) || 1, Dx = (N.x - T.x) / dl, Dz = (N.z - T.z) / dl, Lx = Dz, Lz = -Dx;
+    const at = (f, l) => [N.x + Dx * f + Lx * l, N.z + Dz * f + Lz * l];
+    const dad = at(0.2, -1.05), kiri = at(0.2, 1.05), front = at(1.1, 0), faceCam = Math.atan2(Dx, Dz);
+    player.walkTo(dad[0], dad[1], { speed: 0.5, face: Math.atan2(N.x - dad[0], N.z - dad[1]) });
+    friend.place(kiri[0], kiri[1], Math.atan2(N.x - kiri[0], N.z - kiri[1]));
+    friend.do("sit", { at: { x: kiri[0], z: kiri[1] }, lookAt: camp.nest });
+    const cam0 = at(3.4, 0.9), cam1 = at(2.6, 0.5), camH = at(2.5, 0.1), camP = at(3.0, 0), camP1 = at(2.5, 0);
     const hatchOne = (i) => { camp.hatch(i); SN("eggCrack", i); A("babyChirp", i); FX("sparkle", camp.eggPos(i, v1), 0xfff2c8, 12); };
     cinema.play([
-      { shot: { pos: [N.x + 2.2, y + 1.3, N.z + 2.0], look: [N.x, y + 0.15, N.z], fov: F(38), to: { pos: [N.x + 1.7, y + 1.0, N.z + 1.5] }, dur: 16, ease: "inOut" }, hold: false },
+      { shot: { pos: [cam0[0], y + 1.5, cam0[1]], look: [N.x, y + 0.2, N.z], fov: F(42), to: { pos: [cam1[0], y + 1.2, cam1[1]] }, dur: 12, ease: "inOut" }, hold: false },
       { until: () => !player.walking, max: 2.5 },
       { call: () => { platypus.sleep(true); A("lullaby", true); world.setTime("night", 3); FX("fireflies", true, N.x, N.z, 10, 30); } },
       { caption: "All night long they keep the eggs warm.", dur: 3.4, narr: true },
@@ -695,16 +703,22 @@ export function createLevel(ctx) {
       { call: () => { platypus.sleep(false); camp.wobble(0); SN("eggCrack", 0); } },
       { caption: "Then, at dawn... wobble. Wobble.", dur: 2.4, narr: true },
       { call: () => { camp.wobble(1); camp.wobble(2); SN("eggCrack", 1); } },
-      { wait: 1.6 },
+      // close on the eggs for the hatching
+      { shot: { pos: [camH[0], y + 1.15, camH[1]], look: [N.x + Dx * 0.2, y + 0.12, N.z + Dz * 0.2], fov: F(46), dur: 6 }, hold: false },
+      { wait: 1.2 },
       { call: () => { hatchOne(0); camp.showPups(1, N.x, N.z); camp.pupsAt("nest", N.x, N.z); } },
       { wait: 0.9 },
       { call: () => { hatchOne(1); camp.showPups(2, N.x, N.z); camp.pupsAt("nest", N.x, N.z); } },
       { wait: 0.9 },
       { call: () => { hatchOne(2); camp.showPups(3, N.x, N.z); camp.pupsAt("nest", N.x, N.z); SN("hatch"); R.pups = 3; FX("hearts", v1.set(N.x, y + 0.4, N.z), 8); } },
       { call: () => { ui.banner("THREE PUPS!", "your tribe's first babies", 3.2); friend.emote("happy"); A("tribeCheer", 0.5); } },
-      { wait: 1.4 },
+      { wait: 1.6 },
+      // they tumble out of the nest and line up in front of it: the family portrait
+      { call: () => { camp.pupsAt("pose", front[0], front[1], faceCam); } },
+      { shot: { pos: [camP[0], y + 1.35, camP[1]], look: [N.x + Dx * 0.75, y + 0.05, N.z + Dz * 0.75], fov: F(46), to: { pos: [camP1[0], y + 1.2, camP1[1]] }, dur: 8, ease: "inOut" }, hold: false },
       { caption: "[That one has your sooty fur! And that one is silver, like me!]", dur: 3.4, who: KIRI },
-      { caption: "[Look - they want to follow their dad everywhere.]", dur: 3, who: KIRI },
+      { call: () => { A("babyChirp", 0); A("babyChirp", 2); FX("hearts", v1.set(front[0], y + 0.4, front[1]), 5); } },
+      { caption: "[Look - they want to follow their dad everywhere.]", dur: 3.2, who: KIRI },
       { fade: "black", dur: 1 },
     ], { skippable: seen(), release: null, onSkip: () => { platypus.sleep(false); camp.setEggs(3); camp.showPups(3, N.x, N.z); R.pups = 3; }, onDone: () => { if (g === gen) startFood(); } });
   }

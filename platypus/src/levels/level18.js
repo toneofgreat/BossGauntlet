@@ -115,7 +115,7 @@ export function createLevel(ctx) {
       k++;
     }
   }
-  const entryOf = (cl, out) => { const z = cl.z - cl.r + 3.0; out.x = W.pathX(z); out.z = z; out.yaw = Math.atan2(cl.x - out.x, cl.z - z); return out; };
+  const entryOf = (cl, out) => { const z = cl.z - cl.r + Math.min(6.5, cl.r * 0.55); out.x = W.pathX(z); out.z = z; out.yaw = Math.atan2(cl.x - out.x, cl.z - z); return out; };
   const exitOf = (cl, out) => { const z = cl.z + cl.r - 1.6; out.x = W.pathX(z); out.z = z; out.yaw = 0; return out; };
   const tmpP = { x: 0, z: 0, yaw: 0 };
 
@@ -287,14 +287,14 @@ export function createLevel(ctx) {
     setHints("Walk along the brown dirt path. The glowing light shows where to go.", "Keep following the path north, toward the light.");
     later(1.2, () => ui.hint(keyHint("You know the moves: J sting with your spurs, L slap with your tail, R scream!", "You know the moves: Sting, Slap and Scream!"), 4));
   }
-  function updateWalk(targetCl, onArrive) {
+  function updateWalk(targetCl, onArrive, inset) {
     if (cinema.playing) return;
     entryOf(targetCl, tmpP);
     const d = Math.hypot(player.x - targetCl.x, player.z - targetCl.z);
     // the marker leads along the path: a point 8 m ahead of you, or the clearing itself when close
     if (d < targetCl.r + 10) setGoal(targetCl.x, targetCl.z, 0xffe08a);
     else { const z = Math.min(tmpP.z, player.z + 9); setGoal(W.pathX(z), z, 0xffe08a); }
-    if (d < targetCl.r - 2.2) onArrive();
+    if (d < targetCl.r - (inset || 2.2)) onArrive();
   }
 
   // =====================================================================================================
@@ -311,7 +311,7 @@ export function createLevel(ctx) {
       entryOf(cl, tmpP); go(tmpP.x, tmpP.z, tmpP.yaw);
       friendsUpTo(nFr, tmpP.x, tmpP.z, tmpP.yaw);
       ambience(Wv.time); cinema.fade("clear", 0.5);
-    }
+    } else cam.yaw = Math.atan2(cl.x - player.x, cl.z - player.z);   // look INTO the clearing, away from the hedge
     shaftsAt(cl, true);
     waveKit(name);
     entryOf(cl, tmpP);
@@ -452,7 +452,7 @@ export function createLevel(ctx) {
       setAct(close ? "Tail Slap the log" : null, "L", "slap");
       if (close) objective("otterLog", "Free the otter: Tail Slap the log " + friends.log.hits + "/3", keyHint("press L next to the log", "press Slap next to the log"));
       if ((ctx.time.now % 4) < 0.02) SN("otterChirp");
-    } else if (sub === "walk") updateWalk(W.P.b, () => startWave("thorns", true));
+    } else if (sub === "walk") updateWalk(W.P.b, () => startWave("thorns", true), 6.5);
   }
   function logHit() {
     friends.log.hits++; progressed();
@@ -524,7 +524,7 @@ export function createLevel(ctx) {
       setAct(k ? "Sting the knot" : null, "J", "sting");
       if (close) objective("birdKnots", "Free the bird: Sting the glowing knots " + (3 - knotGoals.length) + "/3", keyHint("press J next to a knot", "press Sting next to a knot"));
       if ((ctx.time.now % 3.5) < 0.02) SN("birdTweet");
-    } else if (sub === "walk") updateWalk(W.P.c, () => startSwarm(true));
+    } else if (sub === "walk") updateWalk(W.P.c, () => startSwarm(true), 6.5);
   }
   function nearestKnot(r) {
     let best = null, bd = r;
@@ -577,7 +577,7 @@ export function createLevel(ctx) {
       entryOf(cl, tmpP); go(tmpP.x, tmpP.z, tmpP.yaw);
       friendsUpTo(2, tmpP.x, tmpP.z, tmpP.yaw);
       ambience("dusk"); cinema.fade("clear", 0.5);
-    }
+    } else cam.yaw = Math.atan2(cl.x - player.x, cl.z - player.z);   // look INTO the clearing, away from the hedge
     FX("lightShafts", null);
     mistAt(cl);
     swarmKit();
@@ -889,7 +889,7 @@ export function createLevel(ctx) {
     beastScene();
     stopBeds(); bed(A("forestNight", 0.4)); bed(A("campFire", 0.6));
     const C = W.P.camp;
-    const sx = C.x - 0.5, sz = C.z - 4.5;
+    const sx = C.x - 0.5, sz = C.z - 2.5;   // well inside: the camera (5.2 m back) stays clear of the hedge
     go(sx, sz, 0.5);
     beast.onEvent = onBeast;
     foes.onEvent = onFoe;
@@ -1130,7 +1130,7 @@ export function createLevel(ctx) {
     foes.update(dt); beast.update(dt); friends.update(dt, time); camp.update(dt);
     if (forest.pushed > 0 && forest.lock && player.enabled && !cinema.playing && (ctx.time.now % 3) < dt) ui.hint("Hedges of thorns block the path. Finish the fight first!", 2);
     switch (step) {
-      case "wake": if (sub === "walk") updateWalk(W.P.a, () => startWave("critters", true)); break;
+      case "wake": if (sub === "walk") updateWalk(W.P.a, () => startWave("critters", true), 6.5); break;
       case "critters": case "thorns": updateWave(dt); break;
       case "otter": updateOtter(); break;
       case "bird": updateBird(); break;

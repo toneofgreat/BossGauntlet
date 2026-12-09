@@ -1,6 +1,6 @@
 // a2forest-beast.js - THE BRAMBLE BOAR, the big one of "ALONE IN THE FOREST" (AREA2.md Part C level 18, beat 5).
 //   createBeast(ctx, world, foes, snd) -> beast   (shared key "a2beast")
-// A huge old boar wearing a mantle of living brambles, amber eyes, tusks like branches. Three phases, 4 hits each,
+// A huge old boar wearing a mantle of living brambles, amber eyes, tusks like branches. Three phases, 6 hits each (2 per opening),
 // and it can only be hurt while it is OPEN:
 //   phase 1  paws the ground (a red lane) and CHARGES; it crashes into the rocks / the trees / skids at the fire:
 //            stuck for a few seconds -> hit it.
@@ -14,7 +14,7 @@
 import { clamp, lerp, TAU, angDiff, lumpify, createMerger, mat4, mulberry } from "./kit3.js";
 
 const PI = Math.PI;
-export const BEAST_HITS = 4;   // hits per phase
+export const BEAST_HITS = 6;   // hits per phase: 2 per opening (then it shakes it off), so 3 openings per phase
 
 export function createBeast(ctx, world, foes, snd) {
   const THREE = ctx.THREE, player = ctx.player;
@@ -76,11 +76,15 @@ export function createBeast(ctx, world, foes, snd) {
     return mg.build();
   })();
   const head = new THREE.Mesh(headGeo, lam); head.castShadow = true; neck.add(head);
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffa020 });
-  const eyeGeo = new THREE.SphereGeometry(0.045, 10, 8);
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffa020, toneMapped: false, fog: false, transparent: true });
+  const eyeGeo = new THREE.SphereGeometry(0.055, 10, 8);
   const eyeL = new THREE.Mesh(eyeGeo, eyeMat), eyeR = new THREE.Mesh(eyeGeo, eyeMat);
   eyeL.position.set(0.17, -0.02, 0.42); eyeR.position.set(-0.17, -0.02, 0.42);
   head.add(eyeL, eyeR);
+  // the glow round each eye: additive, no depth write, stronger the darker it gets (so it reads at night)
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xffa020, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false });
+  const glowGeo = new THREE.SphereGeometry(0.095, 10, 8);
+  for (const e of [eyeL, eyeR]) { const g = new THREE.Mesh(glowGeo, glowMat); g.renderOrder = 2; e.add(g); }
   const legGeo = new THREE.CylinderGeometry(0.1, 0.075, 0.62, 8, 1).translate(0, -0.31, 0);
   {
     const p = legGeo.attributes.position, c = new Float32Array(p.count * 3);
@@ -126,6 +130,7 @@ export function createBeast(ctx, world, foes, snd) {
   function cancel() { if (dz >= 0) { vfx("dangerCancel", dz); dz = -1; } }
   function place(x, z, yaw) { B.x = x; B.z = z; B.yaw = yaw || 0; B.y = gy(x, z); draw(0); }
   function reset() {
+    if (lam.transparent) { lam.opacity = 1; lam.transparent = false; lam.depthWrite = true; lam.needsUpdate = true; }
     cancel(); B.on = false; root.visible = false; shed.visible = false; mantle.visible = true; col.on = false;
     B.phase = 0; B.hits = 0; setSt("off"); ringR = -1; defeated = false;
     rearK = headK = rollK = pitchK = 0; root.scale.setScalar(SCALE);
@@ -199,7 +204,7 @@ export function createBeast(ctx, world, foes, snd) {
         if (dd > 0.3) { const k = Math.min(1, (2.4 * fast * dt) / dd); B.x += dx * k; B.z += dz2 * k; walkPh += dt * 7; }
         turn(faceP(), 2.2, dt);
         keepIn(1.6);
-        if (t > (B.phase >= 2 ? 1.4 : 2.0)) startPaw();
+        if (t > (B.phase >= 2 ? 1.7 : 2.4)) startPaw();
         break;
       }
       case "paw": {
@@ -353,6 +358,30 @@ export function createBeast(ctx, world, foes, snd) {
     if (defeated) updateDefeat(dt);
     else if (B.st !== "idle" && B.st !== "off" && !foes.frozen) updateFight(dt);
     draw(dt);
+    // eye glow: follows the eye colour, brighter at night (world.day 1 -> 0) and pulsing a little
+    glowMat.color.copy(eyeMat.color);
+    glowMat.opacity = defeated ? 0.15 : 0.3 + 0.55 * (1 - Math.min(1, world.day || 0)) + Math.sin(B.t * 5) * 0.06;
+    // never a wall between the camera and the player: fade the boar while it sits on that line, nearer the camera
+    const c = ctx.camera.position, sx = player.x - c.x, sz = player.z - c.z, L2 = sx * sx + sz * sz || 1;
+    // test three points along the body: the rump, the middle and the head (the head sits ~3.7 m ahead of the root)
+    let block = false;
+    if (root.visible) {
+      const fx = Math.sin(B.yaw), fz = Math.cos(B.yaw);
+      for (let k = -1; k <= 3 && !block; k += 2) {
+        const qx = B.x + fx * k * 1.2, qz = B.z + fz * k * 1.2;
+        const u = ((qx - c.x) * sx + (qz - c.z) * sz) / L2;
+        const off = Math.hypot(c.x + sx * u - qx, c.z + sz * u - qz);
+        if (u > -0.25 && u < 0.97 && off < 1.9) block = true;
+      }
+    }
+    const want = block ? 0.28 : 1;
+    if (Math.abs(lam.opacity - want) > 0.005) {
+      lam.opacity += (want - lam.opacity) * Math.min(1, dt * 8);
+      if (Math.abs(lam.opacity - want) < 0.01) lam.opacity = want;
+      const tr = lam.opacity < 0.995;
+      if (lam.transparent !== tr) { lam.transparent = tr; lam.depthWrite = !tr; lam.needsUpdate = true; }
+    }
+    eyeMat.opacity = lam.opacity; glowMat.opacity *= lam.opacity * lam.opacity;   // the eyes fade with the body
   }
   reset();
   return B;
