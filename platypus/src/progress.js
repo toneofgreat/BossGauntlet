@@ -36,7 +36,7 @@ const INV_RELEASED = ON_LIVE ? INV_LIVE_RELEASED : true, ARENA_RELEASED = ON_LIV
 
 export const LEVEL_COUNT = 20;
 // AREA 2 (STORY7.md / AREA2.md): levels 18-20 are the new platypus's story. They are NOT part of the 1-17 chain:
-// Area 2 Level 1 (n 18) opens with Level 16's SECRET ending (= "Level 17.5"), each Area 2 level opens the next.
+// Area 2 Level 1 (n 18) opens when Level 17 is beaten (owner 2026-12-09; was 17.5), each Area 2 level opens the next.
 // MAIN_COUNT caps the old chain so beating 17 never opens 18. On platyfy.com A2_LIVE_RELEASED = how many are out.
 export const MAIN_COUNT = 17, A2_FIRST = 18, A2_COUNT = 3;
 export const A2_LIVE_RELEASED = 3;
@@ -75,8 +75,8 @@ export function createProgress(store) {
   function a2Open(n) {
     if (!isA2(n) || n - MAIN_COUNT > A2_RELEASED) return false;
     if (beatenAt(d(), n - 1)) return true;
-    // "18.open" = the debug seam's unlockAll (tests); real players open it only with the 17.5 (16 secret) ending
-    return n === A2_FIRST ? !!(d().fl["16.end_secret"] || d().fl["18.open"]) : beatenAt(d(), n - 2);
+    // owner 2026-12-09: Area 2 opens by beating LEVEL 17 (either ending), not 17.5. "18.open" = the debug seam (tests)
+    return n === A2_FIRST ? !!(beatenAt(d(), MAIN_COUNT - 1) || d().fl["18.open"]) : beatenAt(d(), n - 2);
   }
   function endingsOf(n) {
     const out = [], pre = n + ".end_", fl = d().fl;

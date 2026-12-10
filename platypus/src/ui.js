@@ -55,7 +55,7 @@ export function createUI() {
       if (b.disabled || !menuOpen) return;
       if (b.classList.contains("locked")) {
         restart(b, "nope");
-        const why = n === 18 ? "beat level 17.5 (the secret ending of level 16) to unlock area 2" : "beat " + lvName(n - 1) + " to unlock " + lvName(n);
+        const why = n === 18 ? "beat level 17 to unlock area 2" : "beat " + lvName(n - 1) + " to unlock " + lvName(n);
         el.startTip.textContent = why;
         if (n >= 18 && el.a2Tip) el.a2Tip.textContent = why.charAt(0).toUpperCase() + why.slice(1);
         if (lockedCb) lockedCb(n);
@@ -79,7 +79,7 @@ export function createUI() {
     for (let i = 0; i < prog.beaten.length; i++) prog.beaten[i] = !!p.beaten[i];
     // AREA 2 circles are not part of the 1..unlocked chain: ask the progress object per circle
     for (let i = 0; i < prog.open.length; i++) prog.open[i] = p.isUnlocked ? !!p.isUnlocked(i + 1) : i + 1 <= p.unlocked;
-    if (el.a2Tip) el.a2Tip.textContent = prog.open[17] ? "The new platypus's story" : "Beat Level 17.5 to unlock a new story";
+    if (el.a2Tip) el.a2Tip.textContent = prog.open[17] ? "The new platypus's story" : "Beat Level 17 to unlock a new story";
     const un = (o && o.unlock) || 0;
     menuOpen = true;
     paintMenu(un);

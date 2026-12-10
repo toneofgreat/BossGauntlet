@@ -20,7 +20,7 @@ The owner's keyboard has broken K / H / L keys, so the message came in as
 - **AREA 2** is a second story with a NEW hero platypus (not the Level 1-17 platypus; a different fur, a
   different look. The owner gave no name, so the text calls him **"the new platypus"**. He looks visibly
   different: darker sooty fur, a pale stripe down the back, a little leaf on his head).
-- **Unlock:** beating Level 17.5 = getting Level 16's SECRET ending (the hidden baby). That opens AREA 2,
+- **Unlock (changed by the owner 2026-12-09: "make it by beating 17 and not 17.5"):** beating LEVEL 17 opens AREA 2,
   Level 1. Each Area 2 level opens the next.
 - **Area 2, Level 1 — "ALONE IN THE FOREST"**: a forest, by yourself. Things keep coming at you (wild
   animals, thorn creatures, a storm of bugs, a big beast at the end). Between fights you make friends

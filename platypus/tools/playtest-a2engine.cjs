@@ -54,21 +54,21 @@ function serve() {
     const sec = await P(() => ({ s: !!document.getElementById("pageA2"), n: document.querySelectorAll("#a2s button.lvl").length, soon: !!document.querySelector("#a2s .a2soon"),
       tip: document.getElementById("a2Tip").textContent, el: window.__platy.ui.el.lvl.length }));
     check(sec.s && sec.n === 3 && sec.soon && sec.el === 20, "AREA 2 section: 3 level circles + a SOON disc; ui.el.lvl has 20 circles");
-    check(/17\.5/.test(sec.tip), "fresh save: tip says beat Level 17.5 (" + sec.tip + ")");
+    check(/Level 17 /.test(sec.tip), "fresh save: tip says beat Level 17 (" + sec.tip + ")");
     check((await locked()).every(Boolean), "fresh save: 18-20 locked");
     check(!(await P(() => window.__platy.startLevel(18))), "startLevel(18) refused while locked");
 
-    // ---- beating 1-17 the normal way does NOT open Area 2
-    await P(() => { const p = window.__platy.progress; for (let n = 1; n <= 17; n++) p.beat(n); window.__platy.ui.showMenu(p); });
+    // ---- the 17.5 ending (16 secret) alone does NOT open Area 2 (owner 2026-12-09: it is Level 17 now)
+    await P(() => { const p = window.__platy.progress; for (let n = 1; n <= 16; n++) p.beat(n); p.setEnding(16, "secret"); window.__platy.ui.showMenu(p); });
     await sleep(300);
-    check((await locked()).every(Boolean), "1-17 beaten (normal ways): Area 2 still locked");
-    check(await P(() => window.__platy.progress.unlocked === 17 && window.__platy.progress.isUnlocked(17)), "the main chain still tops out at 17");
+    check((await locked()).every(Boolean), "1-16 beaten + Level 17.5: Area 2 still locked");
 
-    // ---- the 17.5 ending (16 secret) opens Area 2 Level 1 only
-    await P(() => { const p = window.__platy.progress; p.setEnding(16, "secret"); window.__platy.ui.showMenu(p); });
+    // ---- beating Level 17 opens Area 2 Level 1 only; the main chain still tops out at 17
+    await P(() => { const p = window.__platy.progress; p.beat(17); window.__platy.ui.showMenu(p); });
     await sleep(300);
     const l1 = await locked();
-    check(!l1[0] && l1[1] && l1[2], "Level 17.5 earned: Area 2 Level 1 open, 2 and 3 locked (" + l1 + ")");
+    check(!l1[0] && l1[1] && l1[2], "Level 17 beaten: Area 2 Level 1 open, 2 and 3 locked (" + l1 + ")");
+    check(await P(() => window.__platy.progress.unlocked === 17 && window.__platy.progress.isUnlocked(17)), "the main chain still tops out at 17");
     await P(() => document.getElementById("pageA2").scrollIntoView({ block: "center" }));
     await sleep(700);
     await page.screenshot({ path: path.join(SHOTS, "a2engine-menu.png") });

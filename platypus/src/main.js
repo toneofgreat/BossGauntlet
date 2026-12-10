@@ -1495,7 +1495,7 @@ function boot() {
       if (progress.setEnding(activeN, pending.name) && BADGE[activeN] === pending.name) wonBadge = activeN;
       wonUnlock = progress.beat(activeN, { beat: pending.beat !== false, unlock: pending.unlock !== false });
     } else wonUnlock = progress.beat(activeN);
-    // AREA 2 opens with Level 17.5 (Level 16's secret ending): its first circle plays the unlock animation
+    // AREA 2 opens when Level 17 is beaten: its first circle plays the unlock animation
     if (!wonUnlock && !a2Was && progress.isUnlocked(A2_FIRST)) wonUnlock = A2_FIRST;
     if (first && progress.beaten.indexOf(true) >= 0) sui.firstWin();
   }

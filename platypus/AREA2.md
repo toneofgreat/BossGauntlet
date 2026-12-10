@@ -13,7 +13,7 @@ what to do next (objective line + a world marker on the target + hints after ~20
 
 - Internal level ids **18, 19, 20** = shown as **AREA 2 · LEVEL 1, 2, 3**. `src/main.js` LOADERS load
   `src/levels/level18.js` .. `level20.js`. `meta = { n, title, kicker: "AREA 2 · LEVEL k" }`.
-- Unlock (derived, `src/progress.js`): 18 opens with Level 16's SECRET ending (= "Level 17.5"); 19 needs 18 beaten;
+- Unlock (derived, `src/progress.js`): 18 opens when LEVEL 17 is beaten (owner 2026-12-09; first built as 17.5); 19 needs 18 beaten;
   20 needs 19. Beating 17 never opens 18; beating 20 opens nothing (Level 4 = a SOON disc on the menu).
 - Boards: level n posts to board n + 3 (21-23). The menu's AREA 2 section sits between the 17 circles and MINIGAMES.
 - Cosmetics are OFF in Area 2 (you are a different platypus).
