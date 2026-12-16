@@ -754,6 +754,7 @@ export function createRound(ctx, S, hooks) {
       for (const id of disk[k]) if (!sv[k].includes(id)) sv[k].push(id);
     }
     if (disk.radarClaimed && !sv.radarClaimed) sv.radarClaimed = true;
+    if (disk.hunterRadarClaimed && !sv.hunterRadarClaimed) sv.hunterRadarClaimed = true;
   }
 
   function score() {

@@ -6,7 +6,8 @@
 // - parenting a Place-built LOOK (pig model, hunter model) under a rig root, with the rig's
 //   own OofRigBody hidden while the look is on, and restoring it afterwards;
 // - hiding and restoring the remote name-tag sprites;
-// - the through-walls x-ray silhouettes (red for the Pig Detector, yellow for the Pig Radar).
+// - the through-walls x-ray silhouettes (red for the Pig Detector, yellow for the Pig Radar,
+//   cyan for the Hunter Radar).
 //
 // What it NEVER does (§9.4): set a rig root's `.visible` (remote-players owns that every tick,
 // and only round.js asks it to hide a peer), touch or dispose a rig's own materials (they
@@ -282,7 +283,8 @@ export function createRigs(ctx, S) {
     const mat = new THREE.MeshBasicMaterial({
       color, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false,
     });
-    xr = { color, t: secs, total: secs, red: color !== TUNE.XRAY_YELLOW, entries: [], holder: null, holderId: null, geo, mat };
+    // Only the Detector's red pulses; the Pig Radar's yellow and the Hunter Radar's cyan fade.
+    xr = { color, t: secs, total: secs, red: color === (TUNE.XRAY_RED || "#ff1a1a"), entries: [], holder: null, holderId: null, geo, mat };
     const seen = new Set();
     for (const t of Array.isArray(targets) ? targets : []) {
       if (typeof t !== "string" || seen.has(t)) continue;

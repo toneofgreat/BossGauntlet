@@ -180,6 +180,18 @@ export function cmdSetBehaviors(ed, id, before, after) {
   };
 }
 
+// cmdBatch(label, cmds) — several commands as ONE undo step (added 2026-12-15 for the
+// toolbox: placing or duplicating an item is a part AND a world.toolbox write). Undo
+// runs them backwards.
+export function cmdBatch(label, cmds) {
+  const list = cmds.slice();
+  return {
+    label,
+    do() { for (const c of list) c.do(); },
+    undo() { for (let i = list.length - 1; i >= 0; i--) list[i].undo(); },
+  };
+}
+
 // cmdSetWorld(ed, key, before, after) — key is one of spawn / spawnYaw / killY /
 // lighting / music / name. ed.writeWorld owns the side effect each key needs (moving
 // the spawn marker, re-applying lighting, retitling the top bar).

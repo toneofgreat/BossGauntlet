@@ -14,6 +14,12 @@ import { createEditor } from "./editor.js";
 import { createPalette } from "./palette.js";
 import { createPropPanel } from "./proppanel.js";
 import { createWorldPanel, mergePlaceLighting } from "./worldpanel.js";
+import * as THREE from "../../../assets/vendor/three.module.js";
+import { createToolboxPanel } from "./toolbox/panel.js";
+import { createToolboxPreview } from "./toolbox/preview.js";
+import { splitPlaceForPlay, hasToolboxContent, itemForPart } from "./toolbox/data.js";
+import { createToolboxGame } from "./toolbox/runtime/index.js";
+import { CMD_TOOLBOX_ITEM, startCmdForPlace } from "./toolbox-cmd.js";
 
 // ---- tuning constants, spec 11 §6 -------------------------------------------------
 const AUTOSAVE_MS = 30000;
@@ -21,6 +27,7 @@ const NARROW_BREAKPOINT = 720;
 const TOP_BAR_H = 48;
 const NAME_MAX = 24;
 const MAX_DIALOG_MESSAGES = 10; // §5.7: at most ten messages in an error dialog
+const AVATAR_HALF_HEIGHT = 2.5; // physics positions are capsule centres (ARCHITECTURE §5: 5 studs tall)
 
 const PANEL = "var(--oof-panel, rgba(20,24,34,.92))";
 const PANEL2 = "var(--oof-panel-2, rgba(34,40,54,.92))";
@@ -56,6 +63,8 @@ let editor = null;
 let palette = null;
 let props = null;
 let worldPanel = null;
+let toolboxPanel = null; // spec 11 §11 — the Toolbox panel
+let preview = null;      // spec 11 §11 — toolbox models drawn inside their anchor boxes
 let root = null; // #oof-studio
 let bars = null; // { top, tools, name, undo, redo, grid, counter, saved, playtest }
 let playtest = null; // { handle, emitter, sandbox, frozen }
@@ -182,6 +191,7 @@ function onResize() {
   if (palette) palette.setNarrow(narrow);
   if (props) props.setNarrow(narrow);
   if (worldPanel) worldPanel.setNarrow(narrow);
+  if (toolboxPanel) toolboxPanel.setNarrow(narrow);
   layoutToolBar();
   if (flycam) flycam.resize();
 }
@@ -552,6 +562,7 @@ export function enterPlaytest() {
     pose: flycam.getPose(),
   };
   editor.teardownVisuals();
+  if (preview) preview.suspend();
   deps.partsApi.clear();
   setEditUiVisible(false);
   flycam.setEnabled(false);
@@ -567,7 +578,10 @@ export function enterPlaytest() {
     deps.physics.init({ audio: deps.audio, events: emitter, input: deps.input, camera: deps.camera });
   }
 
-  const result = placeApi.loadPlaceData(check.placeData, {
+  // Toolbox items are not engine parts: their anchors (and the parts a tycoon button
+  // reveals) are held back from the load and built by the toolbox runtime (spec 11 §11).
+  const split = splitPlaceForPlay(check.placeData, check.toolbox);
+  const result = placeApi.loadPlaceData(split.placeData, {
     scene: deps.scene,
     rendererApi: deps.rendererApi,
     partsApi: deps.partsApi,
@@ -590,7 +604,27 @@ export function enterPlaytest() {
   // start it here when the Place load would not have.
   if (!check.placeData.music) deps.audio.playMusic(null);
 
-  playtest = { handle: result.handle, emitter, frozen, sandbox };
+  playtest = { handle: result.handle, emitter, frozen, sandbox, game: null, ctx: null, cmd: null };
+  if (hasToolboxContent(split.toolbox)) {
+    if (typeof deps.makePlayCtx === "function") {
+      try {
+        playtest.ctx = deps.makePlayCtx(emitter, sandbox);
+        playtest.game = createToolboxGame({ toolbox: split.toolbox, held: split.held, parts: check.placeData.parts, host: deps.toolboxHost });
+        playtest.game.init(playtest.ctx);
+      } catch (err) {
+        console.error("[oof] toolbox playtest init", err);
+        try { if (playtest.game) playtest.game.dispose(playtest.ctx); } catch { /* already broken */ }
+        playtest.game = null;
+        toast("The toolbox items could not start");
+      }
+    } else {
+      toast("Toolbox items need the shell update to run in a test");
+    }
+  }
+  // CMD String Builder (toolbox item; null unless this Place switched it on). In a local
+  // playtest the tester is the developer, and nothing is published to any room. It
+  // starts AFTER the toolbox runtime so its poses are applied last.
+  playtest.cmd = startCmdPlaytest(check.placeData);
   const bar = buildPlaytestBar(doc.name, sandbox);
   playtest.bar = bar;
   // Both of these unsubs are captured, because disposePlace counts live listeners
@@ -624,6 +658,14 @@ export function exitPlaytest() {
   for (const off of playtest.unsubs || []) {
     if (typeof off === "function") off();
   }
+  if (playtest.cmd) {
+    try { playtest.cmd.dispose(); } catch (err) { console.warn("[oof] CMD dispose", err); }
+    playtest.cmd = null;
+  }
+  if (playtest.game) {
+    try { playtest.game.dispose(playtest.ctx); } catch (err) { console.warn("[oof] toolbox playtest dispose", err); }
+    playtest.game = null;
+  }
   const result = placeApi.disposePlace(handle);
   if (result && result.leaks && result.leaks.length) {
     console.warn("[oof] studio playtest dispose leaks", result.leaks);
@@ -632,6 +674,61 @@ export function exitPlaytest() {
   playtest = null;
   restoreEditAfterPlaytest(frozen, emitter);
   return true;
+}
+
+// renderCmdSection(body, kit) — the CMD String Builder's block in the Toolbox panel (the
+// ⚙ Settings tab, and the kiosk item's ✏️ Selected form). Its settings stay in
+// doc.extras.cmd (toolbox-cmd.js); the button opens CMD's own dialog, which has the
+// username allowlist a toolbox on/off toggle cannot hold.
+function renderCmdSection(body, kit) {
+  const { el: mk, LABEL, MUTED, LINE, BTN } = kit;
+  const cur = CMD_TOOLBOX_ITEM.read(doc);
+  const box = mk("div", "margin-top:12px;padding:8px 0;border-top:1px solid " + LINE + ";");
+  box.id = "oof-tb-cmd";
+  box.appendChild(mk("div", LABEL, "⚡ " + CMD_TOOLBOX_ITEM.name.toUpperCase() + " (" + CMD_TOOLBOX_ITEM.badge + ")"));
+  box.appendChild(mk("div", "font-size:12px;font-weight:700;color:#ffd84a;margin-bottom:4px;", CMD_TOOLBOX_ITEM.wip));
+  const who = cur.enabled
+    ? "On. You always have it" + (cur.allowOthers && cur.allow.length ? ", plus " + cur.allow.length + " named player" + (cur.allow.length === 1 ? "" : "s") : "") + "."
+    : "Off in this place.";
+  box.appendChild(mk("div", "font-size:12px;color:" + MUTED + ";margin-bottom:6px;", who));
+  const btn = mk("button", BTN + "width:100%;", "⚡ CMD settings…");
+  btn.id = "oof-tb-cmd-settings";
+  btn.addEventListener("click", () => {
+    CMD_TOOLBOX_ITEM.openSettings({ doc, ui: ui(), onChange: () => { saveNow(); if (toolboxPanel) toolboxPanel.refresh(); } });
+  });
+  box.appendChild(btn);
+  body.appendChild(box);
+}
+
+// The play host for the CMD String Builder in a Studio playtest (see toolbox-cmd.js).
+function startCmdPlaytest(placeData) {
+  const cmd = CMD_TOOLBOX_ITEM.read(doc);
+  if (!cmd.enabled || !deps.camera || !deps.avatar) return null;
+  const services = deps.services || {};
+  const ph = deps.physics;
+  try {
+    return startCmdForPlace({
+      scene: deps.scene,
+      camera: deps.camera.three,
+      renderer: deps.rendererApi && deps.rendererApi.three,
+      rig: deps.avatar,
+      physics: ph,
+      feet: () => { const c = ph.getPosition(); return [c[0], c[1] - AVATAR_HALF_HEIGHT, c[2]]; },
+      yaw: () => ph.getRenderTransform(1).yaw,
+      input: deps.input,
+      audio: deps.audio,
+      net: null,
+      account: services.account || null,
+      games: services.games || null,
+      ui: { toast: (o) => toast(typeof o === "string" ? o : o.title), dialog: (o) => ui().dialog(o), goHome: () => exitPlaytest() },
+      shake: (i, s) => deps.camera.shake && deps.camera.shake(i, s),
+      place: { cmd, isLocal: true, gameId: null, authorId: null, name: doc.name, music: placeData.music || null, saves: null },
+      domRoot: document.body,
+    });
+  } catch (err) {
+    console.warn("[oof] CMD String Bugger did not start", err);
+    return null;
+  }
 }
 
 function restoreEditAfterPlaytest(frozen, emitter) {
@@ -648,6 +745,7 @@ function restoreEditAfterPlaytest(frozen, emitter) {
   deps.audio.playMusic(null);
 
   editor.rebuildScene();
+  if (preview) preview.resume(doc);
   if (frozen) {
     editor.setTool(frozen.tool);
     editor.setSelection(frozen.selection);
@@ -670,6 +768,7 @@ function setEditUiVisible(visible) {
   // The property and world panels own their own visibility (a panel with nothing
   // selected, or a world panel nobody opened, must stay hidden). Hide them directly on
   // the way out, and let them re-decide on the way back in.
+  if (toolboxPanel) toolboxPanel.setVisible(visible);
   if (!visible) {
     if (props) props.el.style.display = "none";
     if (worldPanel) worldPanel.el.style.display = "none";
@@ -684,9 +783,12 @@ function setEditUiVisible(visible) {
 // frame(frameDt) — render-frame work: fly cam integration, gizmo scaling, autosave.
 export function frame(frameDt) {
   if (state === "closed") return;
+  // CMD poses win over the avatar animator, which the shell steps after simStep.
+  if (state === "playtest" && playtest && playtest.cmd) playtest.cmd.frame(frameDt || 0);
   if (state === "edit") {
     flycam.frame(frameDt || 0);
     editor.frame();
+    if (preview) preview.frame(frameDt || 0);
     // Autosave is frame-driven, never a timer (§5.1 step 6, §7 criterion 21).
     if (editor.isDirty() && performance.now() - lastSaveTime > AUTOSAVE_MS) saveNow();
   }
@@ -698,7 +800,19 @@ export function simStep(dt) {
   if (state === "playtest" && playtest && playtest.handle
       && typeof playtest.handle.step === "function") {
     playtest.handle.step(dt);
+    if (playtest.game && playtest.ctx) {
+      playtest.ctx.time += dt;
+      try {
+        playtest.game.update(dt, playtest.ctx);
+      } catch (err) {
+        console.error("[oof] toolbox playtest update", err);
+        try { playtest.game.dispose(playtest.ctx); } catch { /* already broken */ }
+        playtest.game = null;
+        toast("A toolbox item broke — the test keeps running without them");
+      }
+    }
   }
+  if (state === "playtest" && playtest && playtest.cmd) playtest.cmd.update(dt);
 }
 
 // getActiveCamera() — the shell renders through this while its state is "studio".
@@ -814,7 +928,10 @@ function buildStudio(id) {
     },
     getPlaceDefaults: () => palette.getDefaults(),
     getPlaceSize: (shape) => palette.defaultSizeFor(shape),
+    duplicateWorld: (pairs) => duplicateToolboxItems(pairs),
   });
+  preview = createToolboxPreview({ scene: deps.scene, partsApi: deps.partsApi, THREE });
+  preview.sync(doc);
 
   bars = buildTopBar();
   palette = createPalette(root, {
@@ -828,6 +945,7 @@ function buildStudio(id) {
     onApplyMaterial: (name) => editor.applyProps(editor.selection(), "material", name),
     getSelectionCount: () => editor.selection().filter((sid) => sid !== editor.spawnId).length,
     onAiBlock: () => openAiBlockDialog(),
+    onToolbox: () => toolboxPanel && toolboxPanel.toggle(),
   });
   props = createPropPanel(root, { editor, partsApi: deps.partsApi, narrow });
 
@@ -879,8 +997,22 @@ function buildStudio(id) {
   }
 
   worldPanel = createWorldPanel(root, { editor, audio: deps.audio, narrow });
+  toolboxPanel = createToolboxPanel(root, {
+    editor, narrow, audio: deps.audio, toast,
+    getDropPoint: () => toolboxDropPoint(),
+    // The CMD String Builder (BETA) toolbox item: placing its kiosk switches CMD on, and
+    // its permissions (who gets it, the allowlist) render in ⚙ Settings and on its form.
+    onPlaced: (kind) => {
+      if (kind === "cmdBuilder" && !CMD_TOOLBOX_ITEM.read(doc).enabled) {
+        CMD_TOOLBOX_ITEM.onPlace(doc);
+        saveNow();
+      }
+    },
+    sections: { cmd: (body, k) => renderCmdSection(body, k) },
+  });
   buildToolBar();
 
+  unsubscribes.push(editor.onChange(() => { if (preview && state === "edit") preview.sync(doc); }));
   unsubscribes.push(editor.onChange(refreshAll));
   unsubscribes.push(editor.stack.onChange(refreshAll));
   const onResizeBound = () => onResize();
@@ -934,6 +1066,8 @@ function teardownAll() {
   for (const off of unsubscribes.splice(0)) safe("listener", off);
   if (props) safe("props", () => props.dispose());
   if (worldPanel) safe("world panel", () => worldPanel.dispose());
+  if (toolboxPanel) safe("toolbox panel", () => toolboxPanel.dispose());
+  if (preview) safe("toolbox preview", () => preview.dispose());
   if (palette) safe("palette", () => palette.dispose());
   if (editor) safe("editor", () => editor.dispose());
   if (flycam) safe("fly cam", () => flycam.dispose());
@@ -950,6 +1084,8 @@ function teardownAll() {
 
   props = null;
   worldPanel = null;
+  toolboxPanel = null;
+  preview = null;
   palette = null;
   editor = null;
   flycam = null;
@@ -1002,5 +1138,51 @@ function installDebugHandle() {
     importCode: (code) => store.importCode(code),
     enterPlaytest,
     exitPlaytest,
+    // spec 11 §11 — toolbox probes for the smoke scenario
+    toolbox: {
+      place: (kind, at) => toolboxPanel.placeItem(kind, at),
+      setConfig: (part, key, value) => toolboxPanel.setConfig(part, key, value),
+      setRefs: (part, key, ids) => toolboxPanel.setRefs(part, key, ids),
+      setSetting: (key, value) => toolboxPanel.setSetting(key, value),
+      open: (view) => toolboxPanel.open(view),
+      previewCount: () => (preview ? preview.count() : 0),
+      runtime: () => (playtest && playtest.game ? playtest.game.debug() : null),
+      act: (name, ...args) => (playtest && playtest.game ? playtest.game.act[name](...args) : undefined),
+      duplicate: () => editor.duplicateSelected(),
+    },
+    // CMD String Builder runtime of the running playtest (smoke probe), or null.
+    cmd: () => (playtest && playtest.cmd ? playtest.cmd : null),
   };
+}
+
+// ---- toolbox helpers (spec 11 §11) -----------------------------------------------------
+
+// Where a toolbox item lands: on the ground (y 0 plane) where the camera is looking,
+// 10..60 studs out; straight ahead at 20 studs when the camera looks at the sky.
+function toolboxDropPoint() {
+  const cam = flycam && flycam.three;
+  if (!cam) return doc.world.spawn.slice();
+  const dir = new THREE.Vector3();
+  cam.getWorldDirection(dir);
+  const p = cam.position;
+  let t = dir.y < -0.05 ? -p.y / dir.y : 20;
+  t = Math.max(10, Math.min(60, t));
+  return [p.x + dir.x * t, 0, p.z + dir.z * t];
+}
+
+// The editor asks this when it duplicates parts: every duplicated anchor gets a copy of
+// its item; a link to another part duplicated in the same go follows to that copy.
+function duplicateToolboxItems(pairs) {
+  const tb = store.toolboxOf(doc);
+  const map = new Map(pairs);
+  let added = 0;
+  for (const [from, to] of pairs) {
+    const item = itemForPart(tb, from);
+    if (!item) continue;
+    const refs = {};
+    for (const [key, ids] of Object.entries(item.refs)) refs[key] = ids.map((id) => map.get(id) || id);
+    tb.items.push({ part: to, kind: item.kind, config: JSON.parse(JSON.stringify(item.config)), refs });
+    added++;
+  }
+  return added ? { key: "toolbox", value: tb } : null;
 }

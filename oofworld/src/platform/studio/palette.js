@@ -182,6 +182,16 @@ export function createPalette(container, opts = {}) {
     root.appendChild(aiBtn);
   }
 
+  // ---- the Toolbox (spec 11 §11): houses, tycoons, cars, morphs... ------------------
+  if (opts.onToolbox) {
+    const tbBtn = el("button", squareButton(60, "font-size:24px;"), "🧰");
+    tbBtn.id = "oof-studio-toolbox-btn";
+    tbBtn.title = "Toolbox — houses, tycoons, cars, pets and more";
+    tbBtn.setAttribute("aria-label", "Toolbox");
+    tbBtn.addEventListener("click", () => { closePopover(); opts.onToolbox(); });
+    root.appendChild(tbBtn);
+  }
+
   root.appendChild(el("div", narrow
     ? "width:1px;height:44px;background:" + LINE + ";flex:none;"
     : "height:1px;width:60px;background:" + LINE + ";flex:none;"));

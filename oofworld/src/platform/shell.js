@@ -826,7 +826,11 @@ function useHammer() {
   }
   if (!target) { uiToast("No one nearby to hammer!", { icon: "🔨" }); return; }
   try {
-    if (net && typeof net.publish === "function") net.publish({ hammer: { t: simTime, target: target.id, x: me[0], z: me[2] } });
+    // publishPart: the hammer joins whatever else this client publishes (a toolbox Place's
+    // { tb }, the CMD String Builder's { cmd }) instead of wiping it.
+    const blob = { t: simTime, target: target.id, x: me[0], z: me[2] };
+    if (net && typeof net.publishPart === "function") net.publishPart("hammer", blob);
+    else if (net && typeof net.publish === "function") net.publish({ hammer: blob });
   } catch { /* offline */ }
   hammerCd = HAMMER_CD_S;
   try { audio && audio.playSfx && audio.playSfx("oof"); } catch { /* optional */ }
@@ -1133,13 +1137,39 @@ function openGames() {
   });
 }
 
-async function loadPublishedPlace(game, placeData) {
+async function loadPublishedPlace(game, placeData, toolbox, extras) {
   const slug = `studio-${game.id}`;
+  let entryData = placeData;
+  let makeGame = null;
+  // Spec 11 §11: a Place built with Toolbox items carries them beside its parts. Their
+  // anchors and the parts a tycoon button reveals are held back from the engine load,
+  // and the toolbox runtime is this Place's game module — so it plays published exactly
+  // as it does in a Studio test. A Place without toolbox items loads as it always did.
+  if (toolbox && Array.isArray(toolbox.items) && toolbox.items.length) {
+    const [data, runtime] = await Promise.all([
+      import("./studio/toolbox/data.js"),
+      import("./studio/toolbox/runtime/index.js"),
+    ]);
+    const split = data.splitPlaceForPlay(placeData, toolbox);
+    entryData = split.placeData;
+    makeGame = () => runtime.createToolboxGame({
+      toolbox: split.toolbox, held: split.held, parts: placeData.parts, host: toolboxHost(),
+    });
+  }
   dynamicPlaces.set(slug, {
     slug, hidden: true, name: game.name, icon: "🎮", portalColor: null,
-    module: null, data: null, placeData,
+    module: null, data: null, placeData: entryData, makeGame,
+    // CMD String Builder (toolbox item): the game's settings from its share code, and the
+    // author ACCOUNT, which is who counts as the developer in a published game.
+    cmd: extras && extras.cmd ? extras.cmd : null, gameId: game.id, authorId: game.authorId || null,
   });
   await goTo(slug);
+}
+
+// What the toolbox runtime borrows beyond ctx (spec 11 §11): the engine's player launch,
+// for knockback and a parrot's wing flap. Same seam in a published game and a test.
+function toolboxHost() {
+  return { launch: (v) => physics.launch(v) };
 }
 
 // spec 14 §5.9.1 — the play clock. While a published game is open, ping the server on a
@@ -1161,6 +1191,16 @@ function stopPlayClock() {
 async function playPublishedGame(game) {
   try {
     const full = await gamesService().get(game.id);
+    // CMD String Builder bans: the server withholds the code from a banned account; a
+    // guest hit by the developer's Turkey Blaster is remembered on this device for a day.
+    if (full && full.banned) {
+      uiToast({ title: "🚫 You are banned from this game by its developer.", icon: "🦃" });
+      return;
+    }
+    if (guestCmdBanned(game.id)) {
+      uiToast({ title: "🚫 You were banned from this game (Turkey Blaster). Try again tomorrow, or sign in and ask the developer.", icon: "🦃" });
+      return;
+    }
     const studio = await import("./studio/store.js");
     // codeToPlaceData, not importCode: playing someone's game must not clone it onto
     // this player's My Places shelf (or hit its 20-creation cap). The save namespace
@@ -1175,13 +1215,87 @@ async function playPublishedGame(game) {
     // Record the visit AFTER we know the world is good, and never block on it: a
     // visit that cannot be counted must not stop the game opening (spec 14 §5.7).
     gamesService().visit(game.id).catch(() => {});
-    await loadPublishedPlace(game, parsed.placeData);
+    await loadPublishedPlace({ ...game, authorId: full.authorId || game.authorId }, parsed.placeData, parsed.toolbox, parsed.extras);
     // Start AFTER the load: goTo's teardown of the previous Place calls stopPlayClock,
     // and a clock started before it would be stopped before it ever ticked.
     startPlayClock(game.id);
   } catch (err) {
     uiToast((err && err.message) || "Could not reach the server.");
   }
+}
+
+const GUEST_CMD_BAN_MS = 24 * 60 * 60 * 1000;
+function guestCmdBanned(gameId) {
+  try {
+    const s = saves.placeSaves(`studio-${gameId}`).load();
+    return !!(s && s.cmdBan && Date.now() - Number(s.cmdBan.at) < GUEST_CMD_BAN_MS);
+  } catch { return false; }
+}
+
+// composeGameModules(mods, name) -> one Game API module running several in order: a
+// published Place with toolbox items AND the CMD String Builder needs both. init and
+// update in order (CMD last, so its poses win over everything); dispose in reverse.
+function composeGameModules(mods, name) {
+  return {
+    meta: { ...EMPTY_GAME_MODULE.meta, name: name || "Published game" },
+    init(c) { for (const m of mods) m.init(c); },
+    update(dt) { for (const m of mods) if (m.update) m.update(dt); },
+    // The toolbox runtime's smoke probes (debug/act) stay reachable through the wrapper.
+    debug: () => { const m = mods.find((x) => typeof x.debug === "function"); return m ? m.debug() : null; },
+    get act() { const m = mods.find((x) => x.act); return m ? m.act : undefined; },
+    dispose(c) {
+      for (const m of mods.slice().reverse()) {
+        try { if (m.dispose) m.dispose(c); } catch (err) { console.warn("[oof] composed module dispose", err); }
+      }
+    },
+  };
+}
+
+// ---- CMD String Builder in a published game (toolbox item) ---------------------------
+// The published-game counterpart of Studio's playtest hook: a Game API module wrapping
+// the CMD runtime (src/platform/studio/toolbox-cmd.js → startCmdForPlace). update() runs
+// after the avatar animator, which is what lets its poses win.
+function cmdGameModule(entry, toolbox) {
+  let runtime = null;
+  let offBanned = null;
+  return {
+    meta: { ...EMPTY_GAME_MODULE.meta, name: entry.name || "Published game" },
+    init(c) {
+      const n = netService();
+      runtime = toolbox.startCmdForPlace({
+        scene: renderer.scene,
+        camera: cameraCtl.three,
+        renderer: renderer.three,
+        rig: rigRoot,
+        physics,
+        feet,
+        yaw: () => physics.getRenderTransform(1).yaw,
+        input,
+        audio,
+        net: n,
+        account: accountService(),
+        games: gamesService(),
+        ui: { toast: uiToast, dialog: ui.dialog, goHome: () => navigate(HOME) },
+        shake: (i, s) => cameraCtl.shake(i, s),
+        place: {
+          cmd: entry.cmd, isLocal: false, gameId: entry.gameId, authorId: entry.authorId,
+          name: entry.name, music: entry.placeData && entry.placeData.music, saves: c.services.saves,
+        },
+        domRoot: document.body,
+      });
+      if (n && typeof n.on === "function") {
+        offBanned = n.on("banned", () => {
+          uiToast({ title: "🚫 You are banned from this game by its developer.", icon: "🦃" });
+          navigate(HOME);
+        });
+      }
+    },
+    update(dt) { if (runtime) runtime.update(dt); },
+    dispose() {
+      if (offBanned) { offBanned(); offBanned = null; }
+      if (runtime) { runtime.dispose(); runtime = null; }
+    },
+  };
 }
 
 function openSettings() {
@@ -2053,7 +2167,16 @@ async function loadPlaceInto(entry, slug) {
     // A published creation is world data with no code of its own — spec 11 worlds are
     // parts and behaviours, and behaviours are the engine's. The empty module keeps the
     // rest of this function (and dispose) from having to care which kind it loaded.
-    mod = entry.placeData ? EMPTY_GAME_MODULE : await import(entry.module);
+    // A toolbox Place (spec 11 §11) brings a fresh runtime module per load instead, and a
+    // Place with the CMD String Builder switched on runs it beside its toolbox items.
+    if (entry.placeData) {
+      const mods = [];
+      if (entry.makeGame) mods.push(entry.makeGame());
+      if (entry.cmd) mods.push(cmdGameModule(entry, await import("./studio/toolbox-cmd.js")));
+      mod = mods.length === 0 ? EMPTY_GAME_MODULE : mods.length === 1 ? mods[0] : composeGameModules(mods, entry.name);
+    } else {
+      mod = await import(entry.module);
+    }
     mod.init(nextCtx);
   } catch (err) {
     // spec 04 §5.6 step 7: an init throw runs the dispose steps before the screen.
@@ -2180,6 +2303,15 @@ function studioDeps() {
     events: studioEmitter,
     avatar: rigRoot,
     camera: cameraCtl,
+    // Spec 11 §11: a Studio test of a Place with Toolbox items runs the toolbox runtime,
+    // which needs a Place ctx. It is the real ctx with the playtest SANDBOX's economy,
+    // saves and badges swapped in, so testing never touches real progress (§5.8 step 4).
+    makePlayCtx: (emitter, sandbox) => {
+      const c = buildCtx(emitter, "studio-playtest");
+      c.services = { ...c.services, economy: sandbox.economy, saves: sandbox.saves, badges: sandbox.badges };
+      return c;
+    },
+    toolboxHost: toolboxHost(),
   };
 }
 
@@ -2574,6 +2706,17 @@ if (smokeMode) {
   debugHandle.clearEvents = () => {
     debugHandle.debug.eventLog.length = 0;
   };
+  // Spec 11 §11: play a Studio share code exactly the way the Games panel plays a
+  // published game (codeToPlaceData -> loadPublishedPlace), without needing a server.
+  debugHandle.playStudioCode = async (code, id = "smoke") => {
+    const studio = await import("./studio/store.js");
+    const parsed = studio.codeToPlaceData(code, id);
+    if (parsed.error) return parsed;
+    await loadPublishedPlace({ id, name: parsed.name }, parsed.placeData, parsed.toolbox, parsed.extras);
+    return { ok: true, items: parsed.toolbox ? parsed.toolbox.items.length : 0, cmd: !!(parsed.extras && parsed.extras.cmd) };
+  };
+  debugHandle.toolbox = () => (gameMod && typeof gameMod.debug === "function" ? gameMod.debug() : null);
+  debugHandle.toolboxAct = (name, ...args) => (gameMod && gameMod.act && gameMod.act[name] ? gameMod.act[name](...args) : undefined);
   debugHandle.exportCode = () => saves.exportSaveCode();
   debugHandle.importCode = (code) => saves.importSaveCode(code);
   // Exact-tick stepping. Spec 03 §8's probes are specified in SIM TICKS, which a

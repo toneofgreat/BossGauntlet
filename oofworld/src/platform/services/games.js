@@ -55,6 +55,13 @@ export function createGames(deps = {}) {
     return account().call(path, body, method);
   }
 
+  async function bansCall(gameId, body) {
+    const acc = account();
+    if (!acc || !acc.signedIn()) throw new Error("Sign in first");
+    const out = await call(`/api/games/${encodeURIComponent(gameId)}/bans`, { token: acc.token(), ...body });
+    return Array.isArray(out && out.bans) ? out.bans : [];
+  }
+
   return {
     available,
 
@@ -87,6 +94,18 @@ export function createGames(deps = {}) {
       const acc = account();
       if (!acc || !acc.signedIn()) throw new Error("Sign in to publish");
       return call("/api/games", { token: acc.token(), name, code, gameId, visibility });
+    },
+
+    // CMD String Builder bans (2026-12-15). Author-only on the server (POST
+    // /api/games/:id/bans); each resolves to the game's ban list [{ id, name, at }].
+    async ban(gameId, accountId, name) {
+      return bansCall(gameId, { op: "add", accountId, name });
+    },
+    async unban(gameId, accountId) {
+      return bansCall(gameId, { op: "remove", accountId });
+    },
+    async bans(gameId) {
+      return bansCall(gameId, { op: "list" });
     },
 
     // The Studio AI block (spec 23). One per account per UTC day; the server owns the

@@ -1,7 +1,8 @@
 // src/games/pighide/scripts/hunters.js — PIG HIDE hunters (spec 27 §2.5, §8, §9.2, §9.3).
 //
 // Owns: the hunter look (local + remote, per tier and skin), every hunter weapon and
-// ability (punch, wooden sword, toy blaster "Glock", bomb, RPG, Pig Detector, flashlight),
+// ability (punch, wooden sword, toy blaster "Glock", bomb, RPG, Pig Detector, flashlight,
+// and the Hunter Radar item in slot T),
 // their hit tests, and the hunter-side visuals that ride the wire (live bombs `bm`, the
 // last rocket launch `rk`, the last explosion `ex`, the flashlight counter `fl`).
 //
@@ -20,8 +21,8 @@
 // - Time is dt. No timers, no animation frames, no storage.
 
 import {
-  TUNE, WEAPONS, ABILITIES, HUNTER_CLASSES, PIG_CLASSES, AMAZING_TRIM, ATTACK_LABEL,
-  hunterClass, hunterClassIndex, hunterSkin, hunterWalk,
+  TUNE, WEAPONS, ABILITIES, HUNTER_CLASSES, PIG_CLASSES, AMAZING_TRIM, ATTACK_LABEL, HUNTER_ITEM,
+  hunterClass, hunterClassIndex, hunterSkin, hunterWalk, hunterKit,
 } from "./config.js";
 
 const DEG = Math.PI / 180;
@@ -63,6 +64,7 @@ export function createHunters(ctx, S, rigs, fx) {
   const RPG_SHOULDER = num(TUNE.RPG_SHOULDER, 0.6);
   const FLASH_CONE_S = num(TUNE.FLASH_CONE_S, 0.5);
   const XRAY_RED = TUNE.XRAY_RED || "#ff1a1a";
+  const XRAY_CYAN = TUNE.XRAY_CYAN || "#22e8ff";
 
   // ---- module state ---------------------------------------------------------------------
   const looks = new Map();        // id -> LookRec  (id is a peer id, or SELF_KEY)
@@ -98,11 +100,19 @@ export function createHunters(ctx, S, rigs, fx) {
 
   function myClass() { return hunterClass(S.hunter.classId); }
   function myWeaponId() { return myClass().weapon || "punch"; }
+  // The Hunter Radar (§8.10) is an item, not a class: it rides on WHATEVER hunter is played
+  // once claimed and equipped at the Radar Vault.
+  function radarEquipped() {
+    const s = S.save;
+    return !!(s && s.hunterRadarClaimed && s.hunterRadarEquipped);
+  }
+  function myKit() { return hunterKit(S.hunter.classId, radarEquipped()); }
 
   function ensureCd() {
     const cd = S.hunter.cd || (S.hunter.cd = {});
     for (const id of Object.keys(WEAPONS)) if (!Number.isFinite(cd[id])) cd[id] = 0;
-    for (const id of ["detect", "flashlight"]) if (!Number.isFinite(cd[id])) cd[id] = 0;
+    for (const id of ["detect", "flashlight", HUNTER_ITEM.ability]) if (!Number.isFinite(cd[id])) cd[id] = 0;
+    if (!Number.isFinite(S.hunter.radarOn)) S.hunter.radarOn = 0;
   }
 
   function stats(wid) {
@@ -387,19 +397,36 @@ export function createHunters(ctx, S, rigs, fx) {
   }
 
   // =====================================================================================
-  // use(abilityId) — detect (E) and flashlight (Q)
+  // use(abilityId) — detect (E), flashlight (Q), Hunter Radar (T)
   // =====================================================================================
 
   function use(abilityId) {
     if (abilityId === "attack" || abilityId === "primary") return attack();
     if (!canAct()) return false;
-    const kit = myClass().abilities || [];
+    const kit = myKit();
     if (!kit.includes(abilityId)) return false;
     ensureCd();
     if (S.hunter.cd[abilityId] > 0) return false;
     if (abilityId === "detect") return doDetect();
     if (abilityId === "flashlight") return doFlash();
+    if (abilityId === HUNTER_ITEM.ability) return doRadar();
     return false;
+  }
+
+  // §8.10: the same target set as the Detector (every loose pig and decoy clone, Creepers
+  // included), drawn cyan for longer and on a longer cooldown. Local only: nothing on the wire.
+  function doRadar() {
+    const ids = [];
+    for (const t of targets()) ids.push(t.c === 1 ? "clone:" + t.to : t.to);
+    const secs = num(TUNE.HRADAR_S, 3);
+    try { if (rigs && typeof rigs.xray === "function") rigs.xray(XRAY_CYAN, secs, ids); } catch { /* visual only */ }
+    S.hunter.radarOn = secs;
+    S.hunter.cd[HUNTER_ITEM.ability] = abilityCd(HUNTER_ITEM.ability) || num(TUNE.HRADAR_CD_S, 60);
+    sfx("sparkle", { volume: 0.9, pitch: 0.8 });
+    sfx("chime", { volume: 0.7, pitch: 1.2 });
+    const me = myPos();
+    fxc("sparkle", [me[0], me[1] + 5.6, me[2]], XRAY_CYAN);
+    return true;
   }
 
   function doDetect() {
@@ -444,14 +471,16 @@ export function createHunters(ctx, S, rigs, fx) {
       cdLeft: Math.max(0, S.hunter.cd[wid] || 0), cdTotal: w.cd,
       active: w.kind === "bomb" && bombs.length > 0, enabled: attackEnabled,
     });
-    for (const id of cls.abilities || []) {
+    for (const id of myKit()) {
       const a = ABILITIES[id];
       if (!a) continue;
       const cdLeft = Math.max(0, S.hunter.cd[id] || 0);
       out.push({
         id, label: a.label || a.name, icon: a.icon, key: a.slot || "E",
         cdLeft, cdTotal: num(a.cooldownS, 0),
-        active: id === "detect" ? S.hunter.detectOn > 0 : beams.some((b) => b.self && b.t > 0),
+        active: id === "detect" ? S.hunter.detectOn > 0
+          : id === HUNTER_ITEM.ability ? S.hunter.radarOn > 0
+            : beams.some((b) => b.self && b.t > 0),
         enabled: act && cdLeft <= 0,
       });
     }
@@ -493,6 +522,7 @@ export function createHunters(ctx, S, rigs, fx) {
       if (S.hunter.cd[k] > 0) S.hunter.cd[k] = Math.max(0, S.hunter.cd[k] - dt);
     }
     if (S.hunter.detectOn > 0) S.hunter.detectOn = Math.max(0, S.hunter.detectOn - dt);
+    if (S.hunter.radarOn > 0) S.hunter.radarOn = Math.max(0, S.hunter.radarOn - dt);
 
     tickBombs(dt);
     tickRockets(dt);
@@ -1521,6 +1551,7 @@ export function createHunters(ctx, S, rigs, fx) {
     publishBombs();
     while (rockets.length) stopHandle(rockets.pop().handle);
     S.hunter.detectOn = 0;
+    S.hunter.radarOn = 0;
   }
 
   function resetCooldowns() {
@@ -1609,6 +1640,7 @@ export function createHunters(ctx, S, rigs, fx) {
     if (S && S.hunter) {
       S.hunter.bm = [];
       S.hunter.detectOn = 0;
+      S.hunter.radarOn = 0;
     }
   }
 

@@ -12,7 +12,7 @@
 import * as THREE from "../../../assets/vendor/three.module.js";
 import {
   createCommandStack, cmdAddParts, cmdRemoveParts, cmdTransform,
-  cmdSetProps, cmdSetBehaviors, cmdSetWorld,
+  cmdSetProps, cmdSetBehaviors, cmdSetWorld, cmdBatch,
 } from "./commands.js";
 import { createGizmo } from "./gizmo.js";
 import { mergePlaceLighting } from "./worldpanel.js";
@@ -581,7 +581,16 @@ export function createEditor(doc, deps) {
         ];
         return source;
       });
-      return ed.addParts(copies);
+      // A duplicated toolbox anchor duplicates its ITEM too (spec 11 §11): the host
+      // answers with the world key to rewrite, and the copy + that rewrite are one undo.
+      const extra = deps.duplicateWorld ? deps.duplicateWorld(ids.map((id, i) => [id, copies[i].id])) : null;
+      if (!extra) return ed.addParts(copies);
+      if (doc.world.parts.length + copies.length > MAX_STUDIO_PARTS) return ed.addParts(copies); // refuses with the toast
+      stack.push(cmdBatch("Duplicate", [
+        cmdAddParts(ed, copies),
+        cmdSetWorld(ed, extra.key, deepCopy(doc.world[extra.key]), extra.value),
+      ]));
+      return true;
     },
 
     applyProps(ids, key, value) {

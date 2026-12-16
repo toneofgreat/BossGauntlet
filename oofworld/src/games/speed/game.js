@@ -10,27 +10,34 @@
 // Buffs are passive multipliers (equip 3). Abilities are active powers on cooldowns
 // (equip 1, fire with the ⚡ button): freeze the Keepers, blink to safety, drop a decoy,
 // or jinx nearby players. The Keepers are hazards, not players (ARCHITECTURE §9).
+//
+// 2026-12-15 (owner request): two BOSSES through portals in the safe zone (Turbo Titan,
+// a three-heat race; Comet Colossus, a ring-blasting fight — scripts/bosses.js), each
+// paying Coins, timed power-ups and three auras at win milestones; eight more treadmill
+// tiers and three Pro Belts; ten upgrade ladders with exponential costs; and rebirths.
 
 import {
   ZONES, walkForBuffed, gainPerSec, fmt,
   motorCost, shoesCost, MOTOR_MAX, SHOES_MAX, CRATE_COOLDOWN_S,
   TREADMILLS, treadmillById, treadmillIndex,
-  BUFFS, buffById, BUFF_RARITY, MAX_EQUIPPED, rollBuff, combinedEffect,
+  BUFFS, buffById, BUFF_RARITY, MAX_EQUIPPED, rollBuff,
   ABILITIES, abilityById, rollAbility,
+  SAVE_VERSION, migrateSave, PRO_BELTS, proBeltById, UPGRADES, upgradeLevel, upgradeCost, upgradePerks,
+  REBIRTH, rebirthNeed, POWERUPS, powerupById, grantPowerup, totalEffect, BOSSES, bossByKey, bossReward,
 } from "./scripts/config.js";
-import { buildWorld, FLOOR_TOP, TREAD } from "./scripts/layout.js";
+import { buildWorld, FLOOR_TOP, TREAD, proBeltAt, BOSS_HOME, bossArrival } from "./scripts/layout.js";
 import { tableFor, weightTotal, oddsText, rollCrate, RARITY } from "./scripts/crates.js";
 import * as board from "./scripts/board.js";
+import { createBosses } from "./scripts/bosses.js";
 
 export const meta = {
   slug: "speed",
   name: "Speed Simulator",
   icon: "🏃",
   description: "Train, steal a crate, and out-run the Keepers back to safety. Buffs, abilities, 17 treadmills.",
-  version: "3.0.0",
+  version: "4.0.0",
 };
 
-const SAVE_VERSION = 3;
 const HUD_EVERY_S = 0.2;
 const TAG_R = 3.4;
 const KEEPER_RETURN = 26;
@@ -60,42 +67,26 @@ let buffBar = null;
 let openInventory = null;
 let actionButtons = null;
 let abilityBtn = null;        // the fixed ⚡ activate button
+let bosses = null;            // scripts/bosses.js — the two boss encounters
+let onPro = null;             // id of the Pro Belt you stand on (owned or not)
+let rebirthArmedUntil = 0;    // a rebirth needs a second tap within 4 s
 
 // ---------------------------------------------------------------------------------
 
-function defaultSave() {
-  return {
-    schemaVersion: SAVE_VERSION,
-    speed: 0, coins: 0, motor: 0, shoes: 0,
-    treadmill: "rusty", reached: ZONES.map(() => false),
-    buffs: [], equipped: [], abilities: [], ability: null,
-  };
-}
-
+// The save lives in config.js (migrateSave/defaultSave, SAVE_VERSION 4) so validate.js
+// can prove every older version still loads.
 function loadSave(ctx) {
   let s = null;
   try { s = ctx.services.saves.load(); } catch { s = null; }
-  const d = defaultSave();
-  if (s && typeof s === "object" && s.schemaVersion >= 1 && s.schemaVersion <= SAVE_VERSION) {
-    d.speed = Number.isFinite(s.speed) && s.speed > 0 ? s.speed : 0;
-    d.coins = Number.isFinite(s.coins) && s.coins > 0 ? s.coins : 0;
-    d.motor = Number.isInteger(s.motor) ? Math.max(0, Math.min(MOTOR_MAX, s.motor)) : 0;
-    d.shoes = Number.isInteger(s.shoes) ? Math.max(0, Math.min(SHOES_MAX, s.shoes)) : 0;
-    if (Array.isArray(s.reached)) d.reached = ZONES.map((_, i) => !!s.reached[i]);
-    if (typeof s.treadmill === "string" && treadmillById(s.treadmill).id === s.treadmill) d.treadmill = s.treadmill;
-    if (Array.isArray(s.buffs)) d.buffs = s.buffs.filter((id) => buffById(id));
-    if (Array.isArray(s.equipped)) d.equipped = s.equipped.filter((id) => buffById(id) && d.buffs.includes(id)).slice(0, MAX_EQUIPPED);
-    if (Array.isArray(s.abilities)) d.abilities = s.abilities.filter((id) => abilityById(id));
-    if (typeof s.ability === "string" && d.abilities.includes(s.ability)) d.ability = s.ability;
-  }
-  save = d;
+  save = migrateSave(s);
 }
 
 function saveNow(ctx) {
   try { ctx.services.saves.save(save); } catch { /* a full quota is not worth a lost run */ }
 }
 
-function eff() { return combinedEffect(save.equipped); }
+function perks() { return upgradePerks(save.upgrades, save.rebirths); }
+function eff() { return totalEffect(save.equipped, save.powerups, perks()); }
 function trainRate() { return gainPerSec(save.motor) * treadmillById(save.treadmill).gain * eff().train; }
 function isChased() { return chasing.size > 0; }
 
@@ -221,7 +212,8 @@ function buildActionButtons(ctx) {
   const shopBtn = bigBtn("🛠 Upgrades", () => openShop(ctx));
   const treadBtn = bigBtn("⬆ Treadmill", () => buyNextTreadmill(ctx));
   const topBtn = bigBtn("🏆 Top 10", () => board.openPanel(ctx, save ? save.speed : 0));
-  wrap.append(shopBtn, treadBtn, topBtn);
+  const bossBtn = bigBtn("⚔ Bosses", () => openBossPanel(ctx));
+  wrap.append(shopBtn, treadBtn, bossBtn, topBtn);
   document.body.appendChild(wrap);
   actionButtons = { wrap, treadBtn };
   refreshActionButtons();
@@ -362,29 +354,31 @@ function placeCarryCrate(ctx, p) {
 function deliverCrate(ctx, i) {
   const zone = ZONES[i];
   const e = eff();
+  const pk = perks();
+  const cm = e.coin * pk.crate; // crate Coins: every coin multiplier and the Crate Payout ladder
   const row = rollCrate(zone.key);
   let gotText;
   if (row.kind === "coins") {
-    const amt = Math.floor(row.amount * e.coin);
+    const amt = Math.floor(row.amount * cm);
     save.coins += amt; gotText = `${fmt(amt)} Coins`;
   } else {
     const had = ctx.services.avatar.owns(row.id);
     ctx.services.avatar.grantItem(row.id, "speed");
     // Timewarp comes bundled with the Time Hammer — the only way to get either.
     if (row.id === "aura_timewarp") { try { ctx.services.avatar.grantItem("gear_timehammer", "speed"); } catch { /* fine */ } }
-    if (had) { const bonus = Math.floor(500 * e.coin); save.coins += bonus; gotText = `${row.note} (owned) → ${fmt(bonus)} Coins`; }
+    if (had) { const bonus = Math.floor(500 * cm); save.coins += bonus; gotText = `${row.note} (owned) → ${fmt(bonus)} Coins`; }
     else gotText = row.note;
   }
   // buff roll (30/5/0.5%) and the rare special-ability roll (1%)
   let buffDrop = null, abilityDrop = null;
   const bf = rollBuff(e.luck);
   if (bf) {
-    if (save.buffs.includes(bf.id)) { const dup = Math.floor(300 * e.coin); save.coins += dup; buffDrop = { bf, dup }; }
+    if (save.buffs.includes(bf.id)) { const dup = Math.floor(300 * cm); save.coins += dup; buffDrop = { bf, dup }; }
     else { save.buffs.push(bf.id); buffDrop = { bf, dup: 0 }; }
   }
   const ab = rollAbility(e.luck);
   if (ab) {
-    if (save.abilities.includes(ab.id)) { const dup = Math.floor(1000 * e.coin); save.coins += dup; abilityDrop = { ab, dup }; }
+    if (save.abilities.includes(ab.id)) { const dup = Math.floor(1000 * cm); save.coins += dup; abilityDrop = { ab, dup }; }
     else { save.abilities.push(ab.id); if (!save.ability) save.ability = ab.id; abilityDrop = { ab, dup: 0 }; }
   }
   if (!save.reached[i]) {
@@ -393,7 +387,7 @@ function deliverCrate(ctx, i) {
     ctx.services.badges.award("zone" + (i + 1));
     if (ZONES.every((_, z) => save.reached[z])) ctx.services.badges.award("all");
   }
-  cooldown[i] = CRATE_COOLDOWN_S;
+  cooldown[i] = CRATE_COOLDOWN_S * pk.restockMult;
   carrying = null; chasing.clear(); removeCarryCrate(ctx);
   for (let k = 0; k < world.zones.length; k++) resetKeeper(ctx, k);
   saveNow(ctx);
@@ -460,7 +454,7 @@ function activateAbility(ctx) {
   const ab = id ? abilityById(id) : null;
   if (!ab) { ctx.services.ui.toast("Equip an ability first — find one in a crate.", { icon: "⚡", duration: 3 }); return; }
   if ((abilityReady[ab.id] || 0) > runT) { ctx.engine.audio.playSfx("denied"); return; }
-  abilityReady[ab.id] = runT + ab.cooldownS;
+  abilityReady[ab.id] = runT + ab.cooldownS * perks().cdMult;
   const p = ctx.player.position();
   if (ab.kind === "freeze") {
     keeperFreezeUntil = runT + ab.durS;
@@ -594,8 +588,173 @@ function openShop(ctx) {
       save.motor, MOTOR_MAX, motorCost(save.motor), () => { save.motor++; });
     upgRow(upgWrap, "Running Shoes", `Turn Speed into pace — beat faster Keepers. Level ${save.shoes}.`,
       save.shoes, SHOES_MAX, shoesCost(save.shoes), () => { save.shoes++; });
+    // the ten long ladders (config UPGRADES): none is a jump, none is another treadmill
+    upgWrap.append(DOM.el("div", "font-weight:800;margin:14px 0 6px;", "⭐ Upgrades"));
+    for (const u of UPGRADES) {
+      const lv = upgradeLevel(save.upgrades, u.id);
+      upgRow(upgWrap, `${u.icon} ${u.name}`, u.blurb + " " + upgradeNow(u.id), lv, u.max, upgradeCost(u.id, lv), () => {
+        save.upgrades[u.id] = lv + 1;
+      });
+    }
+    // rebirth: Speed and Coins for a permanent multiplier
+    const need = rebirthNeed(save.rebirths);
+    const rb = DOM.el("div", "padding:10px;border-radius:10px;margin-top:14px;background:var(--oof-bg-2,#171a24);border:1px solid #a05cff;");
+    rb.append(DOM.el("div", "font-weight:800;", `🌀 Rebirth  (${save.rebirths}/${REBIRTH.max})`));
+    rb.append(DOM.el("div", "font-size:var(--oof-size-sm,13px);color:var(--oof-text-dim,#8a93a6);margin-bottom:6px;",
+      `Reset your Speed and Coins for a permanent +${REBIRTH.trainPer * 100}% training and +${REBIRTH.coinPer * 100}% Coins each. `
+      + `Treadmills, belts, upgrades, buffs, auras and boss wins are kept. Needs ${fmt(need)} Speed.`));
+    const maxedRb = save.rebirths >= REBIRTH.max;
+    const armed = rebirthArmedUntil > runT;
+    rb.append(DOM.btn(maxedRb ? "MAX" : armed ? "Tap again to REBIRTH" : `Rebirth (${fmt(need)} Speed)`, () => {
+      if (rebirthArmedUntil > runT) { doRebirth(ctx); rebirthArmedUntil = 0; } else rebirthArmedUntil = runT + 4;
+      repaint();
+    }, maxedRb || save.speed < need));
+    upgWrap.append(rb);
   }
   repaint();
+}
+
+function upgradeNow(id) {
+  const pk = perks();
+  switch (id) {
+    case "coinMult": return `Now ×${pk.coin.toFixed(2)}.`;
+    case "cratePay": return `Now ×${pk.crate.toFixed(2)}.`;
+    case "luck": return `Now ×${pk.luck.toFixed(2)}.`;
+    case "bossDmg": return `Now ×${pk.bossDmg.toFixed(2)}.`;
+    case "powerTime": return `Now ×${pk.powerTime.toFixed(2)}.`;
+    case "recharge": return `Now ×${pk.cdMult.toFixed(2)} cooldowns.`;
+    case "autoTrain": return `Now ${Math.round(pk.autoTrain * 100)}%.`;
+    case "coinDrip": return `Now ${fmt(Math.floor(pk.drip * eff().coin))}/sec.`;
+    case "keeperRepel": return `Now −${Math.round(pk.keeperSlow * 100)}%.`;
+    case "restock": return `Now ×${pk.restockMult.toFixed(2)} restock time.`;
+    default: return "";
+  }
+}
+
+function doRebirth(ctx) {
+  const need = rebirthNeed(save.rebirths);
+  if (save.speed < need || save.rebirths >= REBIRTH.max || carrying !== null) { ctx.engine.audio.playSfx("denied"); return false; }
+  save.rebirths++;
+  save.speed = 0; save.coins = 0;
+  saveNow(ctx);
+  ctx.engine.audio.playSfx("fanfare");
+  ctx.services.ui.toast(`REBIRTH ${save.rebirths}! Training ×${perks().train.toFixed(1)}, Coins ×${(1 + save.rebirths * REBIRTH.coinPer).toFixed(2)} forever.`, { icon: "🌀", duration: 5 });
+  emitState(ctx);
+  return true;
+}
+
+// ---- Pro Belts ---------------------------------------------------------------------
+
+function buyProBelt(ctx, id) {
+  const b = proBeltById(id);
+  if (!b || save.pro.includes(id) || save.coins < b.cost) { ctx.engine.audio.playSfx("denied"); return false; }
+  save.coins -= b.cost; save.pro.push(id);
+  saveNow(ctx); ctx.engine.audio.playSfx("purchase");
+  ctx.services.ui.toast(`${b.name} unlocked! Stand on it: ×${b.mult} your treadmill.`, { icon: "🏭", duration: 4 });
+  emitState(ctx);
+  return true;
+}
+function openProPanel(ctx, id) {
+  if (panelOpen || carrying !== null) return;
+  const b = proBeltById(id);
+  if (!b) return;
+  const panel = ctx.services.ui.openPanel({ title: `🏭 ${b.name}`, onClose: () => { panelOpen = false; } });
+  panelOpen = true;
+  const body = panel.bodyEl;
+  if (!body) { panelOpen = false; return; }
+  function repaint() {
+    body.textContent = "";
+    const owned = save.pro.includes(id);
+    body.append(DOM.el("div", "margin-bottom:10px;", `Trains ×${b.mult} your current treadmill (${fmt(trainRate() * b.mult)} Speed/sec right now). `
+      + `Bought once, kept forever — even through a rebirth.`));
+    body.append(owned
+      ? DOM.el("div", "font-weight:800;color:#3ddc84;", "✔ Owned — stand on the belt to train.")
+      : DOM.btn(`Buy for ${fmt(b.cost)} 🪙`, () => { if (buyProBelt(ctx, id)) repaint(); }, save.coins < b.cost));
+  }
+  repaint();
+}
+
+// ---- Bosses ------------------------------------------------------------------------
+
+function goToBoss(ctx, key) {
+  if (carrying !== null) { ctx.services.ui.toast("Bring your crate home first — no crates through portals!", { icon: "📦", duration: 3 }); ctx.engine.audio.playSfx("denied"); return; }
+  const a = bossArrival(key);
+  try { ctx.player.teleport(a.pos, a.yaw); } catch { /* fine */ }
+  ctx.engine.audio.playSfx("teleport");
+  const b = bossByKey(key);
+  ctx.services.ui.toast(`${b.icon} ${b.name}: ${b.blurb}`, { icon: "🌀", duration: 6 });
+}
+function goHome(ctx) {
+  try { ctx.player.teleport(BOSS_HOME.slice(), 90); } catch { /* fine */ }
+  ctx.engine.audio.playSfx("teleport");
+}
+
+function onBossWin(ctx, key) {
+  const b = bossByKey(key);
+  const rec = save.bosses[key];
+  const r = bossReward(b, rec.wins, eff().coin);
+  rec.wins = r.win;
+  save.coins += r.coins;
+  const durMult = perks().powerTime;
+  for (const id of r.powerups) grantPowerup(save.powerups, id, durMult);
+  let auraNew = false;
+  if (r.aura) {
+    try { auraNew = !ctx.services.avatar.owns(r.aura); ctx.services.avatar.grantItem(r.aura, "speed"); } catch { /* fine */ }
+  }
+  if (r.oofbux > 0) { try { ctx.services.economy.award(r.oofbux, "speedboss:" + key); } catch { /* fine */ } }
+  if (r.win === 1) { try { ctx.services.badges.award(key); } catch { /* fine */ } }
+  saveNow(ctx);
+  emitState(ctx);
+  openBossRewardPanel(ctx, b, r, auraNew);
+}
+
+function openBossRewardPanel(ctx, b, r, auraNew) {
+  // openPanel closes whatever panel was up: the win moment always shows
+  const panel = ctx.services.ui.openPanel({ title: `${b.icon} ${b.name} defeated!`, onClose: () => { panelOpen = false; } });
+  panelOpen = true;
+  const body = panel.bodyEl;
+  if (!body) { panelOpen = false; return; }
+  body.append(DOM.el("div", "font-weight:800;font-size:var(--oof-size-lg,20px);text-align:center;margin-bottom:10px;", `Win #${r.win}`));
+  body.append(DOM.el("div", "margin-bottom:6px;", `🪙 +${fmt(r.coins)} Coins`));
+  if (r.oofbux > 0) body.append(DOM.el("div", "margin-bottom:6px;", `💎 +${r.oofbux} Oofbux (first win bonus)`));
+  for (const id of r.powerups) {
+    const p = powerupById(id);
+    const row = DOM.el("div", "display:flex;align-items:center;gap:8px;margin-bottom:6px;");
+    row.append(DOM.badge(p, 34), DOM.el("div", "", `${p.name} — ${p.blurb} (${Math.ceil(save.powerups[id] || 0)}s)`));
+    body.append(row);
+  }
+  if (r.aura) {
+    const a = b.auras.find((x) => x.id === r.aura);
+    body.append(DOM.el("div", "margin:10px 0 6px;font-weight:800;color:#ffd93d;", `✨ NEW AURA: ${a.name}${auraNew ? "" : " (already owned)"} — equip it in the Avatar shop!`));
+  }
+  const nextA = b.auras.find((x) => x.wins > r.win);
+  body.append(DOM.el("div", "font-size:var(--oof-size-sm,13px);color:var(--oof-text-dim,#8a93a6);margin-top:8px;",
+    nextA ? `Next aura: ${nextA.name} at win ${nextA.wins} (${nextA.wins - r.win} to go).` : "You have every aura this boss gives. Keep farming it for 🪙 and power-ups!"));
+}
+
+function openBossPanel(ctx) {
+  if (panelOpen) return;
+  const panel = ctx.services.ui.openPanel({ title: "⚔ Bosses", onClose: () => { panelOpen = false; } });
+  panelOpen = true;
+  const body = panel.bodyEl;
+  if (!body) { panelOpen = false; return; }
+  for (const b of BOSSES) {
+    const rec = save.bosses[b.key];
+    const card = DOM.el("div", `padding:10px;border-radius:10px;margin-bottom:10px;background:var(--oof-bg-2,#171a24);border:1px solid ${b.color};`);
+    card.append(DOM.el("div", "font-weight:800;", `${b.icon} ${b.name} — ${rec.wins} win${rec.wins === 1 ? "" : "s"}`));
+    card.append(DOM.el("div", "font-size:var(--oof-size-sm,13px);color:var(--oof-text-dim,#8a93a6);margin:4px 0;", b.blurb));
+    card.append(DOM.el("div", "font-size:var(--oof-size-sm,13px);margin-bottom:4px;",
+      `Pays ${fmt(Math.floor(b.coins * eff().coin))} 🪙 + ${b.powerups.map((id) => powerupById(id).name).join(", ")}`
+      + (rec.wins === 0 ? ` + ${b.firstOofbux} Oofbux (first win)` : "")));
+    card.append(DOM.el("div", "font-size:var(--oof-size-sm,13px);margin-bottom:6px;",
+      "Auras: " + b.auras.map((a) => `${rec.wins >= a.wins ? "✔" : "🔒"} ${a.name} (win ${a.wins})`).join(" · ")));
+    card.append(DOM.btn(carrying !== null ? "Bring your crate home first" : `🌀 Go fight ${b.name}`, () => {
+      try { panel.close(); } catch { /* fine */ }
+      panelOpen = false;
+      goToBoss(ctx, b.key);
+    }, carrying !== null));
+    body.append(card);
+  }
 }
 
 // ---------------------------------------------------------------------------------
@@ -608,8 +767,12 @@ function hud(ctx) {
   const reached = save.reached.filter(Boolean).length;
   ui.setHudStat("spZones", { icon: "🏁", label: "Crates", value: `${reached}/${ZONES.length}` });
   if (carrying !== null) ui.setHudStat("spCarry", { icon: "📦", label: "Carrying!", value: "get to the safe zone!" });
-  else if (onTreadmill) ui.setHudStat("spCarry", { icon: "⚡", label: "Treadmill", value: "training…" });
+  else if (onTreadmill || onPro) ui.setHudStat("spCarry", { icon: "⚡", label: onPro ? proBeltById(onPro).name : "Treadmill", value: onTreadmill ? "training…" : "buy it at its pad" });
   else ui.removeHudStat("spCarry");
+  const ups = POWERUPS.filter((pu) => save.powerups[pu.id] > 0);
+  if (ups.length) ui.setHudStat("spPower", { icon: "⚡", label: "Power-ups", value: ups.map((pu) => `${pu.icon}${Math.ceil(save.powerups[pu.id])}s`).join(" ") });
+  else ui.removeHudStat("spPower");
+  if (save.rebirths > 0) ui.setHudStat("spRebirth", { icon: "🌀", label: "Rebirths", value: String(save.rebirths) });
 }
 
 function emitState(ctx) {
@@ -623,6 +786,9 @@ function emitState(ctx) {
       walk: walkForBuffed(save.speed, save.shoes, e.pace), onTreadmill, chased: isChased(), safeX, eff: e,
       abilityReady: { ...abilityReady }, runT,
       keepers: world ? world.zones.map((_, i) => keeperPos[i] ? keeperPos[i].slice() : null) : [],
+      upgrades: { ...save.upgrades }, rebirths: save.rebirths, pro: save.pro.slice(), onPro,
+      powerups: { ...save.powerups }, bossWins: Object.fromEntries(Object.entries(save.bosses).map(([k, v]) => [k, v.wins])),
+      boss: bosses ? bosses.state() : null, perks: perks(), trainRate: trainRate(),
     });
   } catch { /* an events hiccup must not stop the run */ }
 }
@@ -658,6 +824,15 @@ export function init(ctx) {
     subs.push(ctx.events.on("touch:sp_crate" + i, () => startCarry(ctx, i)));
   }
   subs.push(ctx.events.on("touch:sp_upgrade", () => openShop(ctx)));
+  for (const b of PRO_BELTS) subs.push(ctx.events.on("touch:sp_pro_" + b.id, () => openProPanel(ctx, b.id)));
+  for (const b of BOSSES) subs.push(ctx.events.on("touch:sp_portal_" + b.key, () => goToBoss(ctx, b.key)));
+  subs.push(ctx.events.on("touch:sp_boss_home", () => { if (!bosses || !bosses.busy()) goHome(ctx); }));
+  subs.push(ctx.events.on("touch:sp_titan_start", () => { if (bosses) bosses.startTitan(); }));
+  subs.push(ctx.events.on("touch:sp_titan_boost", () => { if (bosses) bosses.boost(); }));
+  subs.push(ctx.events.on("touch:sp_colossus_start", () => { if (bosses) bosses.startColossus(); }));
+  try {
+    bosses = createBosses(ctx, { onWin: (key) => onBossWin(ctx, key), bossDamage: () => perks().bossDmg });
+  } catch (err) { console.warn("[speed] bosses failed to build", err); bosses = null; }
 
   buffBar = buildBuffBar();
   refreshBuffBar();
@@ -683,8 +858,10 @@ export function update(dt, ctx) {
   const safe = p[0] < safeX;
 
   // Out in the Void/Flash end-game the frantic track gives way to a calm, dreamy one.
-  // Hysteresis (enter at 300, leave at 270) so it never flickers at the boundary.
-  const wantMusic = (lastMusic === "voidchill" ? p[0] >= 270 : p[0] >= 300) ? "voidchill" : "clash";
+  // Hysteresis (enter at 300, leave at 270) so it never flickers at the boundary. Only
+  // on the avenue itself: the boss arenas are far off to the sides and keep "clash".
+  const onAvenue = Math.abs(p[2]) < 60;
+  const wantMusic = onAvenue && (lastMusic === "voidchill" ? p[0] >= 270 : p[0] >= 300) ? "voidchill" : "clash";
   if (wantMusic !== lastMusic) {
     try { ctx.engine.audio.playMusic(wantMusic); } catch { /* audio may be muted */ }
     lastMusic = wantMusic;
@@ -697,11 +874,28 @@ export function update(dt, ctx) {
   // treadmill auto-run (only when not carrying and not frozen)
   const onBelt = Math.abs(p[0] - TREAD.cx) <= TREAD.w / 2 + 0.5
     && Math.abs(p[2] - TREAD.cz) <= TREAD.d / 2 + 0.5 && p[1] <= FLOOR_TOP + 4;
-  onTreadmill = onBelt;
-  if (onBelt && !frozenSelf) {
-    save.speed += trainRate() * dt;
+  // the Pro Belts: only the ones you own train (the others show their buy pad)
+  const pro = proBeltAt(p[0], p[2], p[1]);
+  onPro = pro;
+  const proMult = pro && save.pro.includes(pro) ? proBeltById(pro).mult : 0;
+  onTreadmill = onBelt || proMult > 0;
+  const pk = perks();
+  if (!frozenSelf) {
+    const rate = trainRate();
+    if (proMult > 0) save.speed += rate * proMult * dt;
+    else if (onBelt) save.speed += rate * dt;
+    else if (pk.autoTrain > 0) save.speed += rate * pk.autoTrain * dt; // the Auto Trainer, anywhere else
   }
-  try { ctx.player.setWalkSpeed(frozenSelf ? 0 : walkForBuffed(save.speed, save.shoes, e.pace)); } catch { /* fine */ }
+  if (pk.drip > 0) save.coins += pk.drip * e.coin * dt;
+  // power-ups tick down in sim time (and are saved with what is left)
+  for (const id of Object.keys(save.powerups)) {
+    save.powerups[id] -= dt;
+    if (!(save.powerups[id] > 0)) { delete save.powerups[id]; const pu = powerupById(id); if (pu) ctx.services.ui.toast(`${pu.name} wore off.`, { icon: pu.icon, duration: 2 }); }
+  }
+  if (bosses) { try { bosses.update(dt, p); } catch (err) { console.warn("[speed] boss tick failed", err); } }
+  const bossFrozen = bosses ? bosses.frozen() : false;
+  const paceMult = e.pace * (bosses ? bosses.paceMult() : 1);
+  try { ctx.player.setWalkSpeed(frozenSelf || bossFrozen ? 0 : walkForBuffed(save.speed, save.shoes, paceMult)); } catch { /* fine */ }
 
   // carrying: follow the crate, deliver on reaching safety
   if (carrying !== null) {
@@ -755,10 +949,21 @@ export function dispose(ctx) {
     if (node && node.parentNode) node.parentNode.removeChild(node);
   }
   buffBar = null; actionButtons = null; abilityBtn = null; openInventory = null;
+  if (bosses) { try { bosses.dispose(); } catch { /* gone */ } bosses = null; }
+  onPro = null; rebirthArmedUntil = 0;
   if (ctx && ctx.services && ctx.services.ui) {
-    for (const k of ["spSpeed", "spCoins", "spTier", "spZones", "spCarry"]) ctx.services.ui.removeHudStat(k);
+    for (const k of ["spSpeed", "spCoins", "spTier", "spZones", "spCarry", "spPower", "spRebirth"]) ctx.services.ui.removeHudStat(k);
   }
   try { ctx.player.setWalkSpeed(16); } catch { /* fine */ }
   world = null; live = new Map(); save = null;
   carrying = null; chasing = new Set(); keeperPos = []; keeperStunUntil = []; cooldown = []; carryIds = [];
+}
+
+// Smoke hook (tools/smoke.js scenario:speed): grant Coins/Speed so the boss, upgrade,
+// Pro Belt and rebirth checks run in seconds instead of hours. Only with ?smoke=1.
+export function debugGrant(g) {
+  if (!save || typeof location === "undefined" || !/[?&]smoke=1\b/.test(location.search)) return false;
+  if (g && Number.isFinite(g.coins)) save.coins += g.coins;
+  if (g && Number.isFinite(g.speed)) save.speed += g.speed;
+  return true;
 }

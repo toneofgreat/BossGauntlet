@@ -30,6 +30,10 @@ export const SOURCE_CAPS = Object.freeze({
   tycoon: 1200,
   bossfight: 700,
   speed: 1500,     // spec 24 §6/§11 — first-reach zone awards; max single 1500 (Big Bang)
+  // Speed's two bosses (2026-12-15) pay their first-win Oofbux under their own token so
+  // a Big Bang crate and a boss win in the same minute never truncate each other. Each
+  // is paid once ever, so the worst honest minute is both: 900 (Titan) + 1500 (Colossus).
+  speedboss: 2400,
   // spec 25 §13.4. Sized to the worst HONEST minute, re-derived here rather than
   // believed: the lobby obby's six first-clear rungs are 10 + 20 + 40 + 80 + 150 + 300 =
   // 600 and all of them can land inside one rolling window, a round win pays 25, and two

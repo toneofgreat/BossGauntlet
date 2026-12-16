@@ -9,6 +9,7 @@
 
 import * as THREE from "../../../../assets/vendor/three.module.js";
 import { AVATAR_TUNING } from "./animator.js";
+import { BOSS_MOTIONS, createBossAura } from "./effects-boss.js";
 
 const TRAIL_MAX_POINTS = AVATAR_TUNING.TRAIL_MAX_POINTS;
 const TRAIL_MIN_SPEED = 2; // §5.5: below this the avatar is not moving enough to trail
@@ -762,6 +763,10 @@ export function createAura(parent, spec) {
     movers.push(createTimewarp(parent, group, spec, held));
   } else if (spec.motion === "killstreak") {
     movers.push(createKillstreak(parent, group, spec, held));
+  } else if (BOSS_MOTIONS.includes(spec.motion)) {
+    // Speed Simulator's six boss auras (2026-12-15) live in effects-boss.js.
+    const m = createBossAura(parent, group, spec, held);
+    if (m) movers.push(m);
   }
 
   return {
@@ -769,6 +774,7 @@ export function createAura(parent, spec) {
       for (const m of movers) m.update(dt);
     },
     dispose() {
+      for (const m of movers) if (typeof m.release === "function") m.release();
       if (group.parent) group.parent.remove(group);
       for (const s of held.sprites) s.material.dispose();
       for (const g of held.geometries) g.dispose();

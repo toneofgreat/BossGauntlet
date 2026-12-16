@@ -123,7 +123,10 @@ export const TUNE = deepFreeze({
   CLONE_MOVE_DEBOUNCE_S: 1,
   RADAR_S: 5,
   RADAR_CD_S: 45,
-  RADAR_NEED: 1000,           // §5 Pig Radar: 1000 lifetime pig wins
+  RADAR_NEED: 25,             // §5 Pig Radar: 25 lifetime pig wins (1000 until 2026-12-15)
+  HRADAR_S: 3,                // §8.10 Hunter Radar: cyan x-ray of every loose pig for 3 s...
+  HRADAR_CD_S: 60,            // ...every 60 s (the Detector is 1 s every 50 s)
+  HRADAR_NEED: 100,           // §8.10 Hunter Radar: 100 lifetime hunter wins
 
   // --- hunter weapons (§8) ----------------------------------------------------------------
   PUNCH_DMG: 20,
@@ -172,6 +175,7 @@ export const TUNE = deepFreeze({
   // --- x-ray (§9.5) -----------------------------------------------------------------------
   XRAY_RED: "#ff1a1a",
   XRAY_YELLOW: "#ffff00",
+  XRAY_CYAN: "#22e8ff",       // §8.10 the Hunter Radar's colour (fades in/out like the yellow)
   XRAY_OPACITY: 0.9,
   XRAY_FADE_S: 0.3,           // yellow fades in and out over 0.3 s
   XRAY_RENDER_ORDER: 1000,
@@ -199,7 +203,7 @@ export const TUNE = deepFreeze({
 
 // =====================================================================================
 // Abilities (§7, §8). `label` is the button's aria-label (§10.1 table). `slot` is the
-// key: E = first ability, Q = second, T = the Pig Radar item.
+// key: E = first ability, Q = second, T = the radar item (Pig Radar or Hunter Radar).
 // =====================================================================================
 
 export const ABILITIES = deepFreeze({
@@ -223,6 +227,8 @@ export const ABILITIES = deepFreeze({
     cooldownS: TUNE.DETECT_CD_S, durationS: TUNE.DETECT_S, perRound: false, slot: "E" },
   flashlight: { id: "flashlight", name: "Flashlight", icon: "🔦", label: "Flashlight", side: "hunter",
     cooldownS: TUNE.FLASH_CD_S, durationS: TUNE.FLASH_S, perRound: false, slot: "Q" },
+  hradar: { id: "hradar", name: "Hunter Radar", icon: "🛰️", label: "Hunter Radar", side: "hunter",
+    cooldownS: TUNE.HRADAR_CD_S, durationS: TUNE.HRADAR_S, perRound: false, slot: "T" },
 });
 
 export const ATTACK_LABEL = "Attack";   // §10.1 hunter primary aria-label (F / left click)
@@ -294,9 +300,18 @@ export const HUNTER_CLASSES = deepFreeze([
     blurb: "RPG, Pig Detector, and a flashlight that blinds every pig for 5 s (every 70 s)." },
 ]);
 
+// The two radar items (§5, §7.9, §8.10). Owner request 2026-12-15: "the thing that costs
+// 1000 wins be 100 hunter wins to use as a hunter or 25 pig wins to use as a pig". Each is
+// claimed once at the Radar Vault, rides slot T, and works only on its own side. Thresholds
+// on lifetime wins, never spent.
 export const PIG_ITEM = deepFreeze({
-  id: "pig-radar", name: "Pig Radar", icon: "📡", need: TUNE.RADAR_NEED, ability: "radar",
+  id: "pig-radar", name: "Pig Radar", icon: "📡", need: TUNE.RADAR_NEED, ability: "radar", side: "pig",
   blurb: "Every pig, you included, glows bright yellow through walls for 5 s. Every 45 s. Pigs only.",
+});
+
+export const HUNTER_ITEM = deepFreeze({
+  id: "hunter-radar", name: "Hunter Radar", icon: "🛰️", need: TUNE.HRADAR_NEED, ability: "hradar", side: "hunter",
+  blurb: "Every pig still loose (and every decoy clone) glows cyan through walls for 3 s. Every 60 s. Hunters only, any hunter class.",
 });
 
 // =====================================================================================
@@ -371,8 +386,8 @@ export const BADGES = deepFreeze([
     description: "Win 10 rounds as a pig.", secret: false },
   { id: "pig-wins-50", full: "pighide.pig-wins-50", name: "Mad Scientist", icon: "🧪",
     description: "Win 50 rounds as a pig and unlock the Mad Scientist Pig.", secret: false },
-  { id: "pig-wins-1000", full: "pighide.pig-wins-1000", name: "Pig Radar", icon: "📡",
-    description: "Win 1,000 rounds as a pig and claim the Pig Radar.", secret: false },
+  { id: "pig-wins-1000", full: "pighide.pig-wins-1000", name: "Pig Legend", icon: "👑",
+    description: "Win 1,000 rounds as a pig.", secret: false },
   { id: "first-hunter-win", full: "pighide.first-hunter-win", name: "First Round-Up", icon: "🎯",
     description: "Catch every pig in a round as the hunter.", secret: false },
   { id: "hunter-wins-25", full: "pighide.hunter-wins-25", name: "Rocket Ranger", icon: "🚀",
@@ -387,15 +402,20 @@ export const BADGES = deepFreeze([
     description: "Have the hunter catch your clone instead of you.", secret: true },
   { id: "close-call", full: "pighide.close-call", name: "Close Call", icon: "😅",
     description: "Win as a pig with 20 HP or less left.", secret: true },
+  { id: "pig-wins-25", full: "pighide.pig-wins-25", name: "Pig Radar", icon: "📡",
+    description: "Win 25 rounds as a pig and unlock the Pig Radar.", secret: false },
+  { id: "hunter-wins-100", full: "pighide.hunter-wins-100", name: "Hunter Radar", icon: "🛰️",
+    description: "Win 100 rounds as the hunter and unlock the Hunter Radar.", secret: false },
 ]);
 
 // Pig-win and hunter-win badge thresholds (§4.8). Each entry: award `id` once wins >= at.
 export const PIG_WIN_BADGES = deepFreeze([
-  { at: 1, id: "first-pig-win" }, { at: 10, id: "pig-wins-10" },
+  { at: 1, id: "first-pig-win" }, { at: 10, id: "pig-wins-10" }, { at: TUNE.RADAR_NEED, id: "pig-wins-25" },
   { at: 50, id: "pig-wins-50" }, { at: 1000, id: "pig-wins-1000" },
 ]);
 export const HUNTER_WIN_BADGES = deepFreeze([
-  { at: 1, id: "first-hunter-win" }, { at: 25, id: "hunter-wins-25" }, { at: 250, id: "hunter-wins-250" },
+  { at: 1, id: "first-hunter-win" }, { at: 25, id: "hunter-wins-25" },
+  { at: TUNE.HRADAR_NEED, id: "hunter-wins-100" }, { at: 250, id: "hunter-wins-250" },
 ]);
 
 // =====================================================================================
@@ -468,7 +488,13 @@ export function pigKit(classId, radarEquipped) {
   return kit;
 }
 
-export function hunterKit(classId) { return hunterClass(classId).abilities.slice(); }
+// The ability ids a hunter of `classId` may use, plus "hradar" in slot T when the Hunter
+// Radar is equipped (§8.10).
+export function hunterKit(classId, radarEquipped) {
+  const kit = hunterClass(classId).abilities.slice();
+  if (radarEquipped) kit.push(HUNTER_ITEM.ability);
+  return kit;
+}
 
 export function pigHp(classId) { return pigClass(classId).hp; }
 export function pigWalk(classId) { return pigClass(classId).walk; }
@@ -536,6 +562,7 @@ export function defaultSave() {
     pigSkin: PIG_SKINS[0].id, hunterSkin: HUNTER_SKINS[0].id,
     ownedPigSkins: [PIG_SKINS[0].id], ownedHunterSkins: [HUNTER_SKINS[0].id],
     radarClaimed: false, radarEquipped: false,
+    hunterRadarClaimed: false, hunterRadarEquipped: false,
     rounds: 0, catches: 0, pigsSurvived: 0,
     practice: "pig",
   };
@@ -578,8 +605,13 @@ export function migrateSave(raw) {
     s.pigSkin = s.ownedPigSkins.includes(raw.pigSkin) ? raw.pigSkin : PIG_SKINS[0].id;
     s.hunterSkin = s.ownedHunterSkins.includes(raw.hunterSkin) ? raw.hunterSkin : HUNTER_SKINS[0].id;
 
+    // A save that claimed the Pig Radar under the old 1,000-win rule has >= 1,000 pig wins,
+    // so it clears the new 25 and keeps it. The hunter keys are additive (absent = false),
+    // so SAVE_V stays 1 and an older tab still loads this save.
     s.radarClaimed = raw.radarClaimed === true && s.pigWins >= PIG_ITEM.need;
     s.radarEquipped = s.radarClaimed && raw.radarEquipped === true;
+    s.hunterRadarClaimed = raw.hunterRadarClaimed === true && s.hunterWins >= HUNTER_ITEM.need;
+    s.hunterRadarEquipped = s.hunterRadarClaimed && raw.hunterRadarEquipped === true;
 
     s.rounds = clampInt(raw.rounds, 0, MAX);
     s.catches = clampInt(raw.catches, 0, MAX);
@@ -684,7 +716,7 @@ export function equipHunterSkin(save, id) {
   return true;
 }
 
-// ---- the Pig Radar item (§5, §7.9) ------------------------------------------------------
+// ---- the radar items (§5, §7.9, §8.10) --------------------------------------------------
 
 export function radarClaimable(save) {
   return !!save && save.pigWins >= PIG_ITEM.need && !save.radarClaimed;
@@ -701,6 +733,24 @@ export function claimRadar(save) {
 export function setRadarEquipped(save, on) {
   if (!save || !save.radarClaimed) return false;
   save.radarEquipped = !!on;
+  return true;
+}
+
+export function hunterRadarClaimable(save) {
+  return !!save && save.hunterWins >= HUNTER_ITEM.need && !save.hunterRadarClaimed;
+}
+
+// Claims and equips the Hunter Radar.
+export function claimHunterRadar(save) {
+  if (!hunterRadarClaimable(save)) return false;
+  save.hunterRadarClaimed = true;
+  save.hunterRadarEquipped = true;
+  return true;
+}
+
+export function setHunterRadarEquipped(save, on) {
+  if (!save || !save.hunterRadarClaimed) return false;
+  save.hunterRadarEquipped = !!on;
   return true;
 }
 
@@ -794,6 +844,7 @@ export function newShared(save) {
       rk: null,
       ex: null,
       detectOn: 0,
+      radarOn: 0,             // seconds of cyan Hunter Radar x-ray left (local only)
     },
     outHits: [],
 

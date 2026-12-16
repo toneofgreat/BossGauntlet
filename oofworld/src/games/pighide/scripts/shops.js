@@ -4,7 +4,8 @@
 //   hunter-skins  Hunter Armory       cosmetic hunter skins, Oofbux
 //   pig-lab       Pig Upgrade Lab     the pig ladder (lifetime pig wins, never spent)
 //   hunter-range  Hunter Range        the hunter ladder (lifetime hunter wins, never spent)
-//   radar         Radar Vault         the 1000-pig-win Pig Radar item
+//   radar         Radar Vault         the two radar items: the Pig Radar (25 pig wins, pigs
+//                                     only) and the Hunter Radar (100 hunter wins, hunters only)
 //
 // One panel at a time, and closing it is OUR job (the platform never closes a Place's panel
 // at teardown). Previews are 96x96 2D canvases, never a second WebGL context, drawn once per
@@ -14,11 +15,12 @@
 // returned true for a purchase. `models.onChange()` lets game.js persist the save.
 
 import {
-  PIG_SKINS, HUNTER_SKINS, PIG_CLASSES, HUNTER_CLASSES, PIG_ITEM, REWARDS, AMAZING_TRIM,
+  PIG_SKINS, HUNTER_SKINS, PIG_CLASSES, HUNTER_CLASSES, PIG_ITEM, HUNTER_ITEM, REWARDS, AMAZING_TRIM,
   ownsPigSkin, ownsHunterSkin, grantPigSkin, grantHunterSkin, equipPigSkin, equipHunterSkin,
   pigClassUnlocked, hunterClassUnlocked, pigTierUnlockable, hunterTierUnlockable,
   unlockNextPig, unlockNextHunter, equipPig, equipHunter,
   radarClaimable, claimRadar, setRadarEquipped, pigSkin, hunterSkin,
+  hunterRadarClaimable, claimHunterRadar, setHunterRadarEquipped,
 } from "./config.js";
 import { KIOSKS } from "./city.js";
 
@@ -203,6 +205,21 @@ function drawRadar(g, claimed) {
   circle(g, 48, 64, 6, claimed ? "#ffff00" : "#5d626c");
 }
 
+// The Hunter Radar: a cyan satellite dish over a sweep, on a dark-steel base.
+function drawHunterRadar(g, claimed) {
+  const grad = g.createRadialGradient(48, 48, 4, 48, 48, 46);
+  grad.addColorStop(0, "rgba(34,232,255,0.35)");
+  grad.addColorStop(1, "rgba(34,232,255,0)");
+  g.fillStyle = grad; g.fillRect(0, 0, 96, 96);
+  g.strokeStyle = "#22e8ff"; g.lineWidth = 2;
+  for (const r of [14, 26, 38]) { g.beginPath(); g.arc(48, 48, r, 0, Math.PI * 2); g.stroke(); }
+  g.beginPath(); g.moveTo(48, 48); g.lineTo(82, 30); g.stroke();
+  g.fillStyle = "#2f3a4a"; rr(g, 38, 66, 20, 18, 3); g.fill();
+  g.fillStyle = "#c8ccd4"; g.beginPath(); g.ellipse(48, 56, 16, 9, -0.4, 0, Math.PI * 2); g.fill();
+  circle(g, 48, 56, 4, claimed ? "#22e8ff" : "#5d626c");
+  circle(g, 30, 34, 3, "#ff6f91"); circle(g, 66, 70, 3, "#ff6f91");
+}
+
 function lockOverlay(g) {
   g.fillStyle = "rgba(10,10,20,0.55)";
   g.fillRect(0, 0, 96, 96);
@@ -310,12 +327,19 @@ export function createShops(ctx, S, models) {
 
   function radarItems() {
     const claimed = !!S.save.radarClaimed;
+    const hClaimed = !!S.save.hunterRadarClaimed;
     return [{
       id: PIG_ITEM.id,
       name: PIG_ITEM.icon + " " + PIG_ITEM.name,
       tag: claimed ? null : radarClaimable(S.save) ? "⬆ Claim it!" : "🔒 " + fmt(PIG_ITEM.need) + " pig wins",
       price: 0, owned: claimed, equipped: claimed && !!S.save.radarEquipped,
       iconCanvas: canvas("rd:" + (claimed ? 1 : 0), (g) => { drawRadar(g, claimed); if (!claimed) lockOverlay(g); }),
+    }, {
+      id: HUNTER_ITEM.id,
+      name: HUNTER_ITEM.icon + " " + HUNTER_ITEM.name,
+      tag: hClaimed ? null : hunterRadarClaimable(S.save) ? "⬆ Claim it!" : "🔒 " + fmt(HUNTER_ITEM.need) + " hunter wins",
+      price: 0, owned: hClaimed, equipped: hClaimed && !!S.save.hunterRadarEquipped,
+      iconCanvas: canvas("hrd:" + (hClaimed ? 1 : 0), (g) => { drawHunterRadar(g, hClaimed); if (!hClaimed) lockOverlay(g); }),
     }];
   }
 
@@ -386,10 +410,13 @@ export function createShops(ctx, S, models) {
     else toast("Need " + fmt(row.need) + " " + kind + " wins (you have " + fmt(have) + ")", "🔒");
   }
 
-  function selectRadar() {
+  function selectRadar(item) {
+    if (item && item.id === HUNTER_ITEM.id) { selectHunterRadar(); return; }
     if (radarClaimable(S.save)) {
       claimRadar(S.save);
       sfx("fanfare");
+      // Award is idempotent; this catches a save that passed 25 before the badge existed.
+      try { ctx.services.badges.award("pig-wins-25"); } catch { /* optional */ }
       toast("You claimed the Pig Radar! Press T as a pig.", PIG_ITEM.icon);
       changed();
       return;
@@ -403,6 +430,26 @@ export function createShops(ctx, S, models) {
     }
     sfx("denied");
     toast("Need " + fmt(PIG_ITEM.need) + " pig wins (you have " + fmt(S.save.pigWins) + ")", "🔒");
+  }
+
+  function selectHunterRadar() {
+    if (hunterRadarClaimable(S.save)) {
+      claimHunterRadar(S.save);
+      sfx("fanfare");
+      try { ctx.services.badges.award("hunter-wins-100"); } catch { /* optional */ }
+      toast("You claimed the Hunter Radar! Press T as the hunter.", HUNTER_ITEM.icon);
+      changed();
+      return;
+    }
+    if (S.save.hunterRadarClaimed) {
+      setHunterRadarEquipped(S.save, !S.save.hunterRadarEquipped);
+      sfx("click");
+      toast(S.save.hunterRadarEquipped ? "Hunter Radar equipped" : "Hunter Radar put away", HUNTER_ITEM.icon);
+      changed();
+      return;
+    }
+    sfx("denied");
+    toast("Need " + fmt(HUNTER_ITEM.need) + " hunter wins (you have " + fmt(S.save.hunterWins) + ")", "🔒");
   }
 
   // ---- painting ----------------------------------------------------------------------------
@@ -464,10 +511,12 @@ export function createShops(ctx, S, models) {
         break;
       }
       case "radar":
-        header(body, [[PIG_ITEM.blurb, "color:" + DIM],
-          ["🐷 Pig wins: " + fmt(save.pigWins) + " / " + fmt(PIG_ITEM.need), "font-weight:700;margin-top:4px;"]]);
+        header(body, [[PIG_ITEM.icon + " " + PIG_ITEM.blurb, "color:" + DIM],
+          ["🐷 Pig wins: " + fmt(save.pigWins) + " / " + fmt(PIG_ITEM.need), "font-weight:700;margin-top:4px;"],
+          [HUNTER_ITEM.icon + " " + HUNTER_ITEM.blurb, "color:" + DIM + ";margin-top:8px;"],
+          ["🎯 Hunter wins: " + fmt(save.hunterWins) + " / " + fmt(HUNTER_ITEM.need), "font-weight:700;margin-top:4px;"]]);
         items = radarItems();
-        onSelect = () => selectRadar();
+        onSelect = (it) => selectRadar(it);
         break;
       default:
         return;

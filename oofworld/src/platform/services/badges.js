@@ -118,6 +118,8 @@ export const BADGES = Object.freeze([
   B("speed.zone8", "Flashpoint", "🌟", "Steal from The Flash Zone."),
   B("speed.zone9", "Big Bang", "💥", "Steal from The Big Bang — the finale past the sun."),
   B("speed.all", "Untouchable", "🏃", "Out-run every Keeper in Speed Simulator."),
+  B("speed.titan", "Engine Blown", "🤖", "Beat Turbo Titan in a three-heat race."),
+  B("speed.colossus", "Star Breaker", "☄️", "Defeat the Comet Colossus."),
 
   // battles (spec 26) — Battles.
   B("battles.firstblood", "First Blood", "⚔️", "Score your first kill in the arena."),
@@ -165,7 +167,7 @@ export const BADGES = Object.freeze([
   B("pighide.first-pig-win", "Still Oinking", "🐷", "Win your first round of PIG HIDE as a pig."),
   B("pighide.pig-wins-10", "Hide Master", "🫥", "Win 10 rounds as a pig."),
   B("pighide.pig-wins-50", "Mad Scientist", "🧪", "Win 50 rounds as a pig and unlock the Mad Scientist Pig."),
-  B("pighide.pig-wins-1000", "Pig Radar", "📡", "Win 1,000 rounds as a pig and claim the Pig Radar."),
+  B("pighide.pig-wins-1000", "Pig Legend", "👑", "Win 1,000 rounds as a pig."),
   B("pighide.first-hunter-win", "First Round-Up", "🎯", "Catch every pig in a round as the hunter."),
   B("pighide.hunter-wins-25", "Rocket Ranger", "🚀", "Win 25 rounds as the hunter and unlock the RPG Hunter."),
   B("pighide.hunter-wins-250", "The Amazing Hunter", "🦸", "Win 250 rounds as the hunter and become The Amazing Hunter."),
@@ -173,6 +175,11 @@ export const BADGES = Object.freeze([
   B("pighide.new-look", "New Look", "🎨", "Buy your first pig skin or hunter skin."),
   B("pighide.decoy-duty", "Decoy Duty", "🥸", "Have the hunter catch your clone instead of you.", true),
   B("pighide.close-call", "Close Call", "😅", "Win as a pig with 20 HP or less left.", true),
+  // 2026-12-15: the Pig Radar moved from 1,000 pig wins to 25, and the Hunter Radar joined
+  // at 100 hunter wins. pig-wins-1000 keeps its id (earned badges stay earned) and is now
+  // just the 1,000-win milestone.
+  B("pighide.pig-wins-25", "Pig Radar", "📡", "Win 25 rounds as a pig and unlock the Pig Radar."),
+  B("pighide.hunter-wins-100", "Hunter Radar", "🛰️", "Win 100 rounds as the hunter and unlock the Hunter Radar."),
   // spec 28 §9 — Find The Cats. Each fires once, when the found count first crosses it.
   B("cats.first-cat", "Here Kitty", "🐱", "Find your first cat in Find The Cats."),
   B("cats.cats-25", "Cat Collector", "🧶", "Find 25 cats in Find The Cats."),

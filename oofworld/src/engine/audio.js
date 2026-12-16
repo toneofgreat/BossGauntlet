@@ -2268,8 +2268,21 @@ export function createAudio() {
     return ok;
   }
 
+  // getBus() -> { ctx, music, sfx, verb } | null — added 2026-12-15 for the CMD String
+  // Builder (src/platform/cmdbuilder/), whose four music modes and weapon sounds are
+  // synthesized live and cannot be expressed as a fixed TRACKS row or a 25-name sfx
+  // recipe. ADDITIVE and read-only: it hands out the existing bus nodes so an outside
+  // synth still obeys the player's master/music/sfx volumes and mute, and routes into the
+  // same compressor and reverb. Null until init() has run (no AudioContext before a
+  // gesture), so a caller has to ask again later rather than create a context itself.
+  function getBus() {
+    if (!inited || !audioCtx || !graph) return null;
+    return { ctx: audioCtx, music: graph.musicGain, sfx: graph.sfxGain, verb: graph.verb };
+  }
+
   return {
     init: initWithPendingMusic,
+    getBus,
     playSfx,
     playMusic,
     stopMusic,

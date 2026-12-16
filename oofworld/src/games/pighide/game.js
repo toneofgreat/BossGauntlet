@@ -102,6 +102,7 @@ function snapshot() {
   for (const [k, v] of Object.entries(S.hunter.cd)) if (v > 0) cd["h:" + k] = Math.round(v * 100) / 100;
   for (const [k, v] of Object.entries(S.pig.act)) if (v > 0) active[k] = Math.round(v * 100) / 100;
   if (S.hunter.detectOn > 0) active.detect = Math.round(S.hunter.detectOn * 100) / 100;
+  if (S.hunter.radarOn > 0) active.hradar = Math.round(S.hunter.radarOn * 100) / 100;
   const sv = S.save;
   let walk = null, jump = null;
   try { walk = G.ctx.player.getWalkSpeed(); jump = G.ctx.player.getJumpPower(); } catch { /* fine */ }
@@ -116,7 +117,8 @@ function snapshot() {
     iWon: !!(S.result && S.result.iWon),
     pigWins: sv.pigWins, hunterWins: sv.hunterWins, pigTier: sv.pigTier, hunterTier: sv.hunterTier,
     pigClass: sv.pigClass, hunterClass: sv.hunterClass, pigSkin: sv.pigSkin, hunterSkin: sv.hunterSkin,
-    practice: S.practice, radarEquipped: !!sv.radarEquipped,
+    practice: S.practice, radarEquipped: !!sv.radarEquipped, radarClaimed: !!sv.radarClaimed,
+    hunterRadarClaimed: !!sv.hunterRadarClaimed, hunterRadarEquipped: !!sv.hunterRadarEquipped,
     pig: { classId: S.pig.classId, skinId: S.pig.skinId, iv: S.pig.iv, bl: S.pig.bl, pl: S.pig.pl, th: S.pig.th, used: { ...S.pig.used } },
     hunter: { classId: S.hunter.classId, skinId: S.hunter.skinId, fl: S.hunter.fl },
     cd, active,
@@ -336,6 +338,7 @@ export function debugAdvance(seconds) {
   }
   S.pig.radarOn = Math.max(0, S.pig.radarOn - n);
   S.hunter.detectOn = Math.max(0, S.hunter.detectOn - n);
+  S.hunter.radarOn = Math.max(0, (S.hunter.radarOn || 0) - n);
 }
 
 export function debugSkipTo(phase) {

@@ -1050,6 +1050,41 @@ export const STARTER_CATALOG = [
       colors: ["#ff2a2a", "#ff8c1a", "#ffd23a", "#fff1e8"],
     },
   },
+  // ---- Speed Simulator's six BOSS auras (owner request 2026-12-15). Each boss awards
+  // three, at its 1st, 3rd and 7th win: a classic crowd-favourite (a fire ring / a rainbow
+  // ring), one as detailed as Killstreak, and one deliberately enormous (thousands of
+  // streaks or stars, hundreds of instanced rocks) that trims itself on a slow machine.
+  // All drawn by effects-boss.js; grant-only, never for sale. ------------------------------
+  {
+    id: "aura_nitroblaze", name: "Nitro Blaze", type: "aura",
+    price: 0, rarity: "epic", grantOnly: true, sourcePlace: "Speed — beat Turbo Titan",
+    appearance: { motion: "nitroblaze", colors: ["#ff6a1a", "#3aa0ff", "#ffe24a"] },
+  },
+  {
+    id: "aura_grandprix", name: "Grand Prix", type: "aura",
+    price: 0, rarity: "legendary", grantOnly: true, sourcePlace: "Speed — beat Turbo Titan 3 times",
+    appearance: { motion: "grandprix", colors: ["#e02a2a", "#2f7fff", "#ffd93d", "#3ddc84"] },
+  },
+  {
+    id: "aura_lightspeed", name: "Lightspeed Tunnel", type: "aura",
+    price: 0, rarity: "legendary", grantOnly: true, sourcePlace: "Speed — beat Turbo Titan 7 times",
+    appearance: { motion: "lightspeed", colors: ["#7af0ff", "#ffffff", "#ffb020"] },
+  },
+  {
+    id: "aura_rainbowhalo", name: "Rainbow Halo", type: "aura",
+    price: 0, rarity: "epic", grantOnly: true, sourcePlace: "Speed — beat Comet Colossus",
+    appearance: { motion: "rainbowhalo", colors: ["#ff2a6d", "#ffe23a", "#3ddc84", "#35a3e0", "#a05cff"] },
+  },
+  {
+    id: "aura_cometcrown", name: "Comet Crown", type: "aura",
+    price: 0, rarity: "legendary", grantOnly: true, sourcePlace: "Speed — beat Comet Colossus 3 times",
+    appearance: { motion: "cometcrown", colors: ["#7af0ff", "#ffffff", "#a05cff"] },
+  },
+  {
+    id: "aura_cosmicstorm", name: "Cosmic Storm", type: "aura",
+    price: 0, rarity: "legendary", grantOnly: true, sourcePlace: "Speed — beat Comet Colossus 7 times",
+    appearance: { motion: "cosmicstorm", colors: ["#ff36c8", "#7af0ff", "#ffd93d", "#a05cff"] },
+  },
   {
     // The Time Hammer — bundled with Timewarp (granted together by the 0.1% Flash drop).
     // A held gear item, plus a platform-wide "use" button (shell.js): swing it at the

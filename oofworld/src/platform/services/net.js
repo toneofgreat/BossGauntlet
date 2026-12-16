@@ -106,6 +106,7 @@ export function createNet(deps = {}) {
   const name0 = d.getName() || null;
   let name = typeof name0 === "string" && cleanName(name0, null) === null ? null : name0;
   let publishedState = null;
+  let bannedFrom = null; // the room the relay refused us with {t:"banned"} (CMD bans)
   let publishedJson = "null";
   let lastSent = { pos: null, yaw: 0, anim: "idle" };
   let lastSentMs = 0;
@@ -229,6 +230,7 @@ export function createNet(deps = {}) {
 
   function scheduleRetry() {
     if (disposed || !place || retryTimer) return;
+    if (bannedFrom && bannedFrom === place) return; // refused for a reason a retry cannot fix
     const delay = retryS;
     retryS = Math.min(RETRY_MAX_S, retryS * 2);
     retryTimer = setTimeout(() => { retryTimer = null; connect(); }, delay * 1000);
@@ -320,6 +322,13 @@ export function createNet(deps = {}) {
         return;
       case "full":
         setStatus("full", `this Place is full (${m.cap} players)`);
+        return;
+      case "banned":
+        // CMD String Builder (2026-12-15): this account is on the published game's ban
+        // list. The relay closes the socket right after; do not keep knocking.
+        bannedFrom = place;
+        setStatus("banned", "you are banned from this game");
+        emit("banned", { room: m.room || place });
         return;
       case "ping":
         send({ t: "pong" });
@@ -493,6 +502,19 @@ export function createNet(deps = {}) {
       publishedJson = json;
       publishedState = stateObj === undefined ? null : stateObj;
       send({ t: "state", state: publishedState });
+    },
+    // publishPart(key, value) — set ONE key of the published state and keep the others
+    // (2026-12-15). Several publishers can share a Place: the Studio toolbox runtime
+    // ({ tb }), the CMD String Builder ({ cmd }) and the Time Hammer ({ hammer }). Each
+    // used to publish a whole object and so wiped the others' keys. null/undefined removes
+    // the key; an empty state publishes null. A Place's own publish(obj) still replaces
+    // everything, exactly as before.
+    publishPart(key, value) {
+      const base = publishedState && typeof publishedState === "object" && !Array.isArray(publishedState)
+        ? { ...publishedState } : {};
+      if (value === null || value === undefined) delete base[key];
+      else base[key] = value;
+      this.publish(Object.keys(base).length ? base : null);
     },
     setName(next) {
       if (typeof next === "string" && next.trim() && cleanName(next.trim(), null) === null) return false;

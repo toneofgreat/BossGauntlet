@@ -100,7 +100,19 @@ function requireVec3(value, what, errFor) {
 // ===== packPlace(placeData) -> packedArray — spec 11 §3.4 ==========================
 // ===================================================================================
 
-export function packPlace(placeData) {
+// THE OPTIONAL TAIL (2026-12-15 — Studio Toolbox + CMD String Builder). Two things that
+// are NOT world data (validatePlaceData is strict, so neither can live in placeData) ride
+// after the nine elements, each written only when it has something in it:
+//   element 10 (index 9)  — the packed toolbox (toolbox/data.js packToolbox), or 0
+//   element 11 (index 10) — `extras`, a small plain object of per-Place settings
+//                           ({ cmd } today), only when non-empty
+// So: neither -> 9 elements, byte-for-byte the code it always was; toolbox only -> 10;
+// extras (with or without a toolbox) -> 11, index 9 holding 0 when there is no toolbox.
+// Decoding also accepts the one-day-old CMD-only shape (10 elements, index 9 a plain
+// OBJECT) — a packed toolbox is always an array, so the two cannot be confused.
+// (A client from before this change refuses a 10- or 11-element code: only Places that
+// use the toolbox or turn an extra on produce one.)
+export function packPlace(placeData, extras, toolbox) {
   if (!isPlainObject(placeData)) throw packErr("place data must be an object");
   if (!Array.isArray(placeData.parts) || placeData.parts.length === 0) {
     throw packErr("place data needs a non-empty parts array");
@@ -154,7 +166,28 @@ export function packPlace(placeData) {
     ? 0
     : JSON.parse(JSON.stringify(placeData.lighting));
 
-  return [PACK_VERSION, name, spawn, yaw, killY, musicIdx, lighting, colors, rows];
+  const packed = [PACK_VERSION, name, spawn, yaw, killY, musicIdx, lighting, colors, rows];
+  const hasToolbox = Array.isArray(toolbox);
+  const hasExtras = isPlainObject(extras) && Object.keys(extras).length > 0;
+  if (hasExtras) packed.push(hasToolbox ? JSON.parse(JSON.stringify(toolbox)) : 0, JSON.parse(JSON.stringify(extras)));
+  else if (hasToolbox) packed.push(JSON.parse(JSON.stringify(toolbox)));
+  return packed;
+}
+
+// unpackExtras(packedArray) -> the optional extras object (see packPlace), or null. The
+// caller sanitises each key it understands; anything else is ignored.
+export function unpackExtras(packed) {
+  if (!Array.isArray(packed)) return null;
+  if (packed.length === 11) return isPlainObject(packed[10]) ? packed[10] : null;
+  if (packed.length === 10) return isPlainObject(packed[9]) ? packed[9] : null; // CMD-only, 2026-12-15 shape
+  return null;
+}
+
+// unpackToolboxElement(packedArray) -> the packed toolbox (an array, for
+// toolbox/data.js unpackToolbox), or null when the code carries none.
+export function unpackToolboxElement(packed) {
+  if (!Array.isArray(packed) || packed.length < 10) return null;
+  return Array.isArray(packed[9]) ? packed[9] : null;
 }
 
 function packPart(part, i, colorIdxFor, rowOfId) {
@@ -245,8 +278,8 @@ function packBehavior(behavior, i, rowOfId) {
 // ===================================================================================
 
 export function unpackPlace(packed) {
-  if (!Array.isArray(packed) || packed.length !== 9) {
-    throw unpackErr("expected a 9-element packed array");
+  if (!Array.isArray(packed) || packed.length < 9 || packed.length > 11) {
+    throw unpackErr("expected a 9-element packed array (10-11 with the optional tail)");
   }
   const [version, name, spawn, yaw, killY, musicIdx, lighting, colors, rows] = packed;
   if (version !== PACK_VERSION) throw unpackErr("pack version " + JSON.stringify(version) + " is not supported");

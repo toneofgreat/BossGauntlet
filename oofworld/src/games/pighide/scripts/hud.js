@@ -42,7 +42,7 @@
 // only, read from their own published `pw`/`hw`. The clone is never in it, and no row is
 // ever invented to fill the card.
 
-import { TUNE, ABILITIES, PIG_CLASSES, HUNTER_CLASSES, PIG_ITEM, pigClass, hunterClass } from "./config.js";
+import { TUNE, ABILITIES, PIG_CLASSES, HUNTER_CLASSES, PIG_ITEM, HUNTER_ITEM, pigClass, hunterClass } from "./config.js";
 
 // =====================================================================================
 // Layout and presentation constants (layout only; every gameplay number is TUNE's).
@@ -88,7 +88,7 @@ const PHASE_LABEL = Object.freeze({ lobby: "LOBBY", hide: "HIDE!", seek: "SEEK",
 const ARIA_FALLBACK = Object.freeze({
   attack: "Attack", dash: "Speed Boost", creep: "Creep", plane: "Call Plane", ball: "Ball Roll",
   thump: "Thump", clone: "Make Clone", swap: "Swap With Clone", radar: "Pig Radar",
-  detect: "Pig Detector", flashlight: "Flashlight",
+  detect: "Pig Detector", flashlight: "Flashlight", hradar: "Hunter Radar",
 });
 
 // =====================================================================================
@@ -110,6 +110,15 @@ function fmtClock(seconds) {
 function fmtInt(n) {
   const v = Math.max(0, Math.floor(num(n, 0)));
   return v.toLocaleString("en-US");
+}
+
+// One lobby line per radar item (§5, §8.10): owned/equipped, ready to claim, or how far off.
+function radarText(item, claimed, equipped, wins, side, how) {
+  const need = num(item && item.need, 0);
+  const name = (item && item.icon ? item.icon + " " : "") + ((item && item.name) || "Radar");
+  if (claimed) return name + (equipped ? " equipped (T, " + how + ")" : " owned: equip it at the Radar Vault");
+  if (num(wins, 0) >= need) return name + " is ready to claim at the Radar Vault!";
+  return name + " at " + fmtInt(need) + " " + side + " wins (" + fmtInt(wins) + " so far)";
 }
 
 function safeName(v, fallback) {
@@ -310,7 +319,8 @@ export function createHud(ctx, S, actions) {
   const hunterFill = el("div", "height:100%;width:0%;background:" + RED + ";");
   hunterBar.appendChild(hunterFill);
   const radarLine = el("div", "color:" + GOLD + ";", "");
-  ladderBox.append(pigLadder, pigBar, hunterLadder, hunterBar, radarLine);
+  const hRadarLine = el("div", "color:" + GOLD + ";", "");
+  ladderBox.append(pigLadder, pigBar, hunterLadder, hunterBar, radarLine, hRadarLine);
   const listHead = el("div", "font:800 12px " + FONT + ";color:" + INK_DIM + ";letter-spacing:1px;", "PLAYERS HERE");
   listHead.dataset.disp = "block";
   const listEl = el("div", "display:flex;flex-direction:column;gap:3px;font:600 13px " + FONT + ";");
@@ -699,6 +709,7 @@ export function createHud(ctx, S, actions) {
     show(listHead, full);
     show(listEl, full);
     show(radarLine, full);
+    show(hRadarLine, full);
     setProp(lobby, "width", full ? "min(320px,46vw)" : "min(300px,62vw)");
     setText(hintEl, S.startHint || (S.canStart ? "Press START" : "Waiting for players — need 1 more"));
     startBtn.disabled = !S.canStart;
@@ -721,13 +732,9 @@ export function createHud(ctx, S, actions) {
     setText(hunterLadder, "🎯 " + hc.name + " · " + fmtInt(save.hunterWins) + " wins — " + hl.text);
     setProp(hunterLadder, "color", hl.ready ? GOLD : INK);
     setProp(hunterFill, "width", Math.round(hl.frac * 100) + "%");
-    const need = num(PIG_ITEM && PIG_ITEM.need, 1000);
-    const radarName = (PIG_ITEM && PIG_ITEM.name) || "Pig Radar";
-    let rText = "";
-    if (save.radarClaimed) rText = "📡 " + radarName + (save.radarEquipped ? " equipped (T)" : " owned: equip it at the Radar Vault");
-    else if (num(save.pigWins, 0) >= need) rText = "📡 " + radarName + " is ready to claim at the Radar Vault!";
-    else rText = "📡 " + radarName + " at " + fmtInt(need) + " pig wins";
-    setText(radarLine, rText);
+    setText(radarLine, radarText(PIG_ITEM, save.radarClaimed, save.radarEquipped, save.pigWins, "pig", "as a pig"));
+    setText(hRadarLine, radarText(HUNTER_ITEM, save.hunterRadarClaimed, save.hunterRadarEquipped,
+      save.hunterWins, "hunter", "as the hunter"));
 
     // Honest player list: self plus FRESH peers that publish v:STATE_V. Never a fake row.
     const rows = [{ name: safeName(S.selfName, "You") + " (you)", pw: save.pigWins, hw: save.hunterWins }];

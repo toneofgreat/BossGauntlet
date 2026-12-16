@@ -10,7 +10,9 @@
 import * as saves from "../services/saves.js";
 import * as economy from "../services/economy.js";
 import { validatePlaceData } from "../../engine/place.js";
-import { packPlace, unpackPlace } from "./pack.js";
+import { packPlace, unpackPlace, unpackExtras, unpackToolboxElement } from "./pack.js";
+import { normalizeToolbox, hasToolboxContent, packToolbox, unpackToolbox } from "./toolbox/data.js";
+import { normalizeCmd, packCmd } from "../cmdbuilder/config.js";
 
 // ---- tuning constants, spec 11 §6 (the single source for these numbers) -----------
 const MAX_STUDIO_PARTS = 500; // hard part cap per creation
@@ -244,6 +246,13 @@ const GRID_OPTIONS = [1, 0.5, 0.25];
 
 function repairDoc(doc) {
   const world = doc.world;
+  // doc.extras (2026-12-15): per-Place settings that are not world data — today only the
+  // CMD String Builder's (`extras.cmd`). Optional; anything malformed is dropped.
+  if (doc.extras !== undefined) {
+    const cmd = doc.extras && typeof doc.extras === "object" ? packCmd(doc.extras.cmd) : null;
+    if (cmd) doc.extras = { cmd };
+    else delete doc.extras;
+  }
   if (!Array.isArray(world.spawn) || world.spawn.length !== 3
       || !world.spawn.every((n) => typeof n === "number" && Number.isFinite(n))) {
     world.spawn = DEFAULT_SPAWN.slice();
@@ -252,6 +261,13 @@ function repairDoc(doc) {
   if (typeof world.killY !== "number" || !Number.isFinite(world.killY)) world.killY = DEFAULT_KILL_Y;
   if (world.lighting === undefined) world.lighting = null;
   if (world.music === undefined) world.music = null;
+  // The toolbox (spec 11 §11, 2026-12-15) is optional: a doc from before it has none and
+  // keeps none until an item is placed. A damaged one is repaired, never refused.
+  if (world.toolbox !== undefined) {
+    const ids = new Set(world.parts.map((p) => p && p.id));
+    world.toolbox = normalizeToolbox(world.toolbox, ids);
+    if (!hasToolboxContent(world.toolbox) && !Object.keys(world.toolbox.settings).length) delete world.toolbox;
+  }
 
   const editor = doc.editor && typeof doc.editor === "object" ? doc.editor : (doc.editor = {});
   if (!Array.isArray(editor.camPos) || editor.camPos.length !== 3
@@ -378,9 +394,58 @@ function friendly(error, placeData) {
 // whether a Place is playable.
 export function validateForPlay(doc) {
   const placeData = toPlaceData(doc);
+  const toolbox = toolboxOf(doc);
   const result = validatePlaceData(placeData);
-  if (result.ok) return { ok: true, placeData, messages: [] };
-  return { ok: false, placeData, messages: result.errors.map((e) => friendly(e, placeData)) };
+  if (result.ok) return { ok: true, placeData, toolbox, messages: [] };
+  return { ok: false, placeData, toolbox, messages: result.errors.map((e) => friendly(e, placeData)) };
+}
+
+// toolboxOf(doc) -> the doc's toolbox, repaired against its CURRENT parts (spec 11 §11).
+// It never rides inside placeData: spec 04 place.json rejects unknown top-level keys, and
+// the engine has no business knowing about tycoons.
+export function toolboxOf(doc) {
+  const world = doc && doc.world;
+  if (!world || world.toolbox === undefined) return normalizeToolbox(null);
+  return normalizeToolbox(world.toolbox, new Set(world.parts.map((p) => p && p.id)));
+}
+
+function toolboxWorthCarrying(toolbox) {
+  return !!toolbox && (hasToolboxContent(toolbox) || Object.keys(toolbox.settings || {}).length > 0);
+}
+
+// packWithToolbox(placeData, toolbox, extras?) -> packed array. The optional tail is
+// pack.js's (spec 11 §3.4, amended 2026-12-15): element 10 the toolbox, element 11 the
+// extras (CMD). A Place with neither packs exactly as before, so a Place that never used
+// the toolbox or CMD still makes a byte-identical code.
+export function packWithToolbox(placeData, toolbox, extras) {
+  let tb = 0;
+  if (toolboxWorthCarrying(toolbox)) {
+    const rowOfId = new Map(placeData.parts.map((p, i) => [p.id, i]));
+    tb = packToolbox(toolbox, rowOfId);
+  }
+  return packPlace(placeData, extras || null, tb === 0 ? null : tb);
+}
+
+// unpackWithToolbox(packed) -> { placeData, toolbox|null }. Nine elements is every code
+// from before the toolbox; a toolbox rides at index 9 when it is an array (pack.js).
+export function unpackWithToolbox(packed) {
+  const placeData = unpackPlace(packed);
+  const tb = unpackToolboxElement(packed);
+  return { placeData, toolbox: tb ? unpackToolbox(tb, placeData.parts.length) : null };
+}
+
+// docExtras(doc) -> the share code's optional extras (pack.js), or null when there are
+// none — so a Place that never turned CMD on exports exactly the code it always did.
+export function docExtras(doc) {
+  const cmd = doc && doc.extras ? packCmd(doc.extras.cmd) : null;
+  return cmd ? { cmd } : null;
+}
+
+// cleanExtras(raw) -> the extras a code carried, sanitised key by key, or null.
+function cleanExtras(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const cmd = packCmd(raw.cmd);
+  return cmd ? { cmd: normalizeCmd(cmd) } : null;
 }
 
 // exportCode(id) -> { code, granted } | { error, ... } — spec 11 §5.7's six steps.
@@ -393,7 +458,7 @@ export function exportCode(id) {
 
   let code;
   try {
-    code = saves.encodeSaveCode("studio", packPlace(check.placeData));
+    code = saves.encodeSaveCode("studio", packWithToolbox(check.placeData, check.toolbox, docExtras(doc)));
   } catch (err) {
     return { error: "badpack", message: err && err.message ? err.message : String(err) };
   }
@@ -442,13 +507,14 @@ function parseCode(str) {
   if (decoded.domain !== "studio") return { error: "wrongdomain" };
 
   let placeData;
+  let toolbox;
   try {
-    placeData = unpackPlace(decoded.obj);
+    ({ placeData, toolbox } = unpackWithToolbox(decoded.obj));
   } catch (err) {
     return { error: "badpack", message: err && err.message ? err.message : String(err) };
   }
   if (placeData.parts.length > MAX_STUDIO_PARTS) return { error: "toobig" };
-  return { placeData };
+  return { placeData, toolbox, extras: cleanExtras(unpackExtras(decoded.obj)) };
 }
 
 // codeToPlaceData(str, slugId) -> { placeData, name } | { error, ... } — decode a share
@@ -468,7 +534,7 @@ export function codeToPlaceData(str, slugId) {
   if (!result.ok) {
     return { error: "invalid", messages: result.errors.map((e) => friendly(e, placeData)) };
   }
-  return { placeData, name: placeData.meta.name };
+  return { placeData, name: placeData.meta.name, toolbox: parsed.toolbox || normalizeToolbox(null), extras: parsed.extras || null };
 }
 
 // importCode(str) -> { id, name } | { error, ... } — spec 11 §5.7's five steps.
@@ -506,7 +572,9 @@ export function importCode(str) {
       nextPartNum: placeData.parts.length + 1,
     },
   };
+  if (parsed.extras) doc.extras = parsed.extras;
 
+  if (toolboxWorthCarrying(parsed.toolbox)) doc.world.toolbox = parsed.toolbox;
   // Validation runs on the FINAL doc, not on the placeholder-slugged unpack, so the
   // message a builder sees names the Place they are actually importing.
   const check = validateForPlay(doc);

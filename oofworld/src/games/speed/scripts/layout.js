@@ -7,7 +7,7 @@
 // takes its colours from the current tier (game.js recolours it on upgrade), and each
 // biome carries scenery so the six zones read as different places.
 
-import { ZONES, treadmillById } from "./config.js";
+import { ZONES, treadmillById, PRO_BELTS, BOSSES, bossByKey } from "./config.js";
 
 export const FLOOR_TOP = 4;
 export const SPAWN = Object.freeze([18, FLOOR_TOP + 0.2, 0]); // open avenue, clear of the belt
@@ -184,9 +184,189 @@ function buildTreadmillDetail(parts, tm, bx, bz, bw, bd) {
       }
       for (const side of [-1, 1]) dp({ shape: "sphere", size: [0.6, 0.6, 0.6], position: [bx + side * (bw / 2 + 0.4), y0 + 3.2, frontZ - 0.6], color: "#3a5cff", material: "neon" }); // charged rail caps
       break;
+    // ---- the eight tiers past Lightning (2026-12-15) ----
+    case "plasma":
+      for (const [x, z] of [[L, backZ + 3], [R, bz], [L, frontZ - 3]]) {
+        dp({ shape: "sphere", size: [1.1, 1.1, 1.1], position: [x, y0 + 2.8, z], color: "#ff5ad8", material: "neon" }); // plasma orbs
+        dp({ shape: "cylinder", size: [0.18, 1.4, 0.18], position: [x, y0 + 1.9, z], color: "#ffb0ec", material: "neon" });
+      }
+      break;
+    case "quantum":
+      for (let i = 0; i < 3; i++) dp({ shape: "ring", size: [3.2 - i * 0.7, 3.2 - i * 0.7, 0.3], position: [bx, y0 + 5.5 + i * 0.5, bz], rotation: [90, i * 60, i * 30], color: "#7af0ff", material: "neon" }); // gyroscope
+      dp({ shape: "diamond", size: [0.8, 1.2, 0.8], position: [bx, y0 + 5.9, bz], color: "#ffffff", material: "neon" });
+      break;
+    case "nebula":
+      for (const [x, z, c] of [[L - 0.6, bz + 3, "#ff8fd0"], [R + 0.6, bz - 3, "#c080ff"], [bx, backZ - 0.8, "#7af0ff"]]) dp({ shape: "sphere", size: [2.2, 1.4, 2.2], position: [x, y0 + 4.2, z], color: c, transparency: 0.4, material: "neon" }); // nebula puffs
+      for (let i = 0; i < 6; i++) dp({ shape: "star", size: [0.6, 0.6, 0.2], position: [bx - 3 + i * 1.2, y0 + 5.8 + (i % 2) * 0.6, bz + (i % 3) - 1], color: "#ffffff", material: "neon" });
+      break;
+    case "blackhole":
+      dp({ shape: "sphere", size: [2.4, 2.4, 2.4], position: [bx, y0 + 7, bz], color: "#000000" }); // the event horizon
+      dp({ shape: "ring", size: [5, 5, 0.3], position: [bx, y0 + 7, bz], rotation: [75, 0, 15], color: "#a05cff", material: "neon" }); // accretion disc
+      dp({ shape: "ring", size: [6.2, 6.2, 0.2], position: [bx, y0 + 7, bz], rotation: [75, 0, 15], color: "#ff8c1a", material: "neon" });
+      break;
+    case "supernova":
+      dp({ shape: "sphere", size: [2, 2, 2], position: [bx, y0 + 7, bz], color: "#fff6e0", material: "neon" });
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * 360;
+        dp({ shape: "cone", size: [0.5, 2.4, 0.5], position: [bx + Math.cos(a * Math.PI / 180) * 1.8, y0 + 7, bz + Math.sin(a * Math.PI / 180) * 1.8], rotation: [0, -a, -90], color: i % 2 ? "#ff8c00" : "#ffd93d", material: "neon" }); // flare spikes
+      }
+      break;
+    case "titan":
+      for (const x of [-1, 1]) {
+        dp({ shape: "cylinder", size: [0.9, 3, 0.9], position: [bx + x * 3, y0 + 3.2, backZ - 0.6], color: "#5d626c", material: "metal" }); // exhaust stacks
+        dp({ shape: "cone", size: [0.8, 1.2, 0.8], position: [bx + x * 3, y0 + 5.2, backZ - 0.6], color: "#ff7a1a", material: "neon" }); // flames
+      }
+      dp({ size: [bw + 1, 0.5, 0.5], position: [bx, y0 + 4.2, frontZ - 0.2], color: "#ff5a1f", material: "neon" }); // racing stripe bar
+      break;
+    case "cosmic":
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2;
+        dp({ shape: "sphere", size: [0.9 + i * 0.2, 0.9 + i * 0.2, 0.9 + i * 0.2], position: [bx + Math.cos(a) * 4, y0 + 5 + i * 0.5, bz + Math.sin(a) * 5], color: ["#35e0e0", "#ff36c8", "#ffd93d", "#a05cff"][i], material: "neon" }); // planets
+      }
+      dp({ shape: "ring", size: [9, 9, 0.2], position: [bx, y0 + 5.6, bz], rotation: [90, 0, 0], color: "#35e0e0", material: "neon" }); // orbit line
+      break;
+    case "infinity":
+      for (const x of [-1, 1]) dp({ shape: "ring", size: [3, 3, 0.4], position: [bx + x * 1.4, y0 + 6.5, frontZ - 0.3], color: "#ffffff", material: "neon" }); // the ∞ sign
+      for (let i = 0; i < 6; i++) dp({ shape: "diamond", size: [0.5, 0.9, 0.5], position: [bx + Math.cos(i) * 3.4, y0 + 3.6 + (i % 3) * 0.8, bz + Math.sin(i) * 6], color: ["#ffd93d", "#7af0ff", "#ff36c8"][i % 3], material: "neon" });
+      break;
     default:
       break;
   }
+}
+
+// ---- 2026-12-15: Pro Belts, boss portals, the Titan Speedway, the Colossus arena ----
+// Three extra treadmills along the back of the safe zone, each a fixed multiplier on your
+// tier (config PRO_BELTS). Stand on one you own to train; step on its pad to buy it.
+export const PRO_BELT_SIZE = Object.freeze({ w: 6, d: 10 });
+export const PRO_BELT_POS = Object.freeze({
+  twin: Object.freeze({ cx: -14, cz: -16 }),
+  hyper: Object.freeze({ cx: -14, cz: 0 }),
+  omega: Object.freeze({ cx: -14, cz: 16 }),
+});
+export function proBeltAt(x, z, y) {
+  if (y > FLOOR_TOP + 4) return null;
+  for (const b of PRO_BELTS) {
+    const p = PRO_BELT_POS[b.id];
+    if (Math.abs(x - p.cx) <= PRO_BELT_SIZE.w / 2 + 0.4 && Math.abs(z - p.cz) <= PRO_BELT_SIZE.d / 2 + 0.4) return b.id;
+  }
+  return null;
+}
+
+// The two boss portals stand in the safe zone, clear of the belts, the board and spawn.
+export const BOSS_PORTALS = Object.freeze({
+  titan: Object.freeze({ cx: -4, cz: -25 }),
+  colossus: Object.freeze({ cx: -4, cz: 25 }),
+});
+export const BOSS_HOME = Object.freeze([10, FLOOR_TOP + 0.2, 0]); // where a portal home drops you
+
+// The Titan Speedway: a long straight on its own floor far off the -z side of the
+// avenue. You run the near lane, the Titan the far one; boost strips sit in your lane.
+export const TITAN = Object.freeze({
+  z0: -300, startX: 10, laneZ: -306, bossLaneZ: -292, halfW: 20,
+  boostXs: Object.freeze([70, 140, 210, 280]),
+});
+export function titanFinishX() { return TITAN.startX + bossByKey("titan").trackLen; }
+// The Colossus arena: a round floor far off the +z side.
+export const COLOSSUS = Object.freeze({ cx: 60, cz: 300, startX: 18 });
+
+function buildBossWorld(parts) {
+  const ids = { pro: {}, portals: {}, titan: {}, colossus: {} };
+  // ---- Pro Belts ----
+  for (const b of PRO_BELTS) {
+    const p = PRO_BELT_POS[b.id];
+    const { w, d } = PRO_BELT_SIZE;
+    parts.push(part("pro_deck_" + b.id, { size: [w, 0.6, d], position: [p.cx, FLOOR_TOP + 0.7, p.cz], color: "#14161c", material: "metal" }));
+    const surf = part("pro_surf_" + b.id, { size: [w - 0.6, 0.24, d - 0.4], position: [p.cx, FLOOR_TOP + 1.12, p.cz], color: b.color, material: "neon", canCollide: false });
+    parts.push(surf);
+    for (let s = 0; s < 4; s++) parts.push(part("pro_stripe_" + b.id, { size: [w - 1.4, 0.1, 0.6], position: [p.cx, FLOOR_TOP + 1.26, p.cz - d / 2 + 1.6 + s * 2.3], color: "#0e1018", canCollide: false }));
+    for (const side of [-1, 1]) {
+      parts.push(part("pro_rail_" + b.id, { shape: "cylinder", size: [0.3, d, 0.3], position: [p.cx + side * (w / 2 + 0.3), FLOOR_TOP + 2.2, p.cz], rotation: [90, 0, 0], color: b.glow, material: "neon", canCollide: false }));
+    }
+    parts.push(part("pro_console_" + b.id, { size: [0.6, 1.8, 3.6], position: [p.cx + w / 2 + 0.4, FLOOR_TOP + 3.2, p.cz], color: "#181b22", material: "metal", canCollide: false }));
+    const lamp = part("pro_lamp_" + b.id, { shape: "sphere", size: [1.2, 1.2, 1.2], position: [p.cx, FLOOR_TOP + 5, p.cz], color: "#5d626c", material: "neon", canCollide: false });
+    parts.push(lamp);
+    const pad = { id: idFor("pro_pad_" + b.id), shape: "cylinder", size: [3, 0.3, 3], position: [p.cx + w / 2 + 2.4, FLOOR_TOP + 0.16, p.cz], color: b.color, material: "neon", canCollide: false, behaviors: [{ type: "touchEvent", event: "sp_pro_" + b.id, cooldownS: 1.5 }] };
+    parts.push(pad);
+    ids.pro[b.id] = { surfId: surf.id, lampId: lamp.id, padId: pad.id };
+  }
+  // ---- boss portals: a ring frame on a glowing pad ----
+  for (const boss of BOSSES) {
+    const p = BOSS_PORTALS[boss.key];
+    parts.push(part("portal_ring_" + boss.key, { shape: "ring", size: [6, 6, 1], position: [p.cx, FLOOR_TOP + 3.6, p.cz], rotation: [0, 90, 0], color: boss.color, material: "neon", canCollide: false }));
+    parts.push(part("portal_fill_" + boss.key, { shape: "cylinder", size: [5, 0.2, 5], position: [p.cx, FLOOR_TOP + 3.6, p.cz], rotation: [0, 0, 90], color: boss.trim, material: "neon", transparency: 0.35, canCollide: false }));
+    for (const side of [-1, 1]) parts.push(part("portal_post_" + boss.key, { shape: "cylinder", size: [0.7, 7, 0.7], position: [p.cx, FLOOR_TOP + 3.5, p.cz + side * 3.4], color: "#2a2f3a", material: "metal" }));
+    const pad = { id: idFor("portal_pad_" + boss.key), shape: "cylinder", size: [4, 0.3, 4], position: [p.cx + 2.6, FLOOR_TOP + 0.16, p.cz], color: boss.color, material: "neon", canCollide: false, behaviors: [{ type: "touchEvent", event: "sp_portal_" + boss.key, cooldownS: 2 }] };
+    parts.push(pad);
+    ids.portals[boss.key] = pad.id;
+  }
+
+  // ---- the Titan Speedway ----
+  const T = TITAN;
+  const fin = titanFinishX();
+  const tLen = fin + 70 + 30;
+  const tCx = -30 + tLen / 2;
+  parts.push(part("titan_floor", { size: [tLen, 4, T.halfW * 2 + 4], position: [tCx, FLOOR_TOP - 2, T.z0], color: "#23262e" }));
+  for (const side of [-1, 1]) {
+    parts.push(part("titan_wall", { size: [tLen, WALL_H, 2], position: [tCx, FLOOR_TOP + WALL_H / 2, T.z0 + side * (T.halfW + 1)], color: "#1a1d24" }));
+    parts.push(part("titan_walltrim", { size: [tLen, 0.6, 2.3], position: [tCx, FLOOR_TOP + WALL_H, T.z0 + side * (T.halfW + 1)], color: "#ff5a1f", material: "neon", canCollide: false }));
+  }
+  for (const x of [-30, -30 + tLen]) parts.push(part("titan_end", { size: [2, WALL_H, T.halfW * 2 + 4], position: [x, FLOOR_TOP + WALL_H / 2, T.z0], color: "#1a1d24" }));
+  // lanes: asphalt strips and a dashed divider
+  parts.push(part("titan_lane", { size: [fin + 40, 0.12, 10], position: [(fin + 40) / 2 - 10, FLOOR_TOP + 0.08, T.laneZ], color: "#30343e", canCollide: false }));
+  parts.push(part("titan_lane", { size: [fin + 40, 0.12, 12], position: [(fin + 40) / 2 - 10, FLOOR_TOP + 0.08, T.bossLaneZ], color: "#2b2e37", canCollide: false }));
+  for (let x = T.startX; x < fin; x += 16) parts.push(part("titan_dash", { size: [7, 0.14, 0.5], position: [x + 3.5, FLOOR_TOP + 0.1, (T.laneZ + T.bossLaneZ) / 2], color: "#f2f4fa", canCollide: false }));
+  // start and finish lines, chequered
+  for (const [x, tag] of [[T.startX, "start"], [fin, "finish"]]) {
+    for (let k = 0; k < 10; k++) parts.push(part("titan_" + tag + "check", { size: [1.2, 0.14, 3.6], position: [x + (k % 2) * 1.2, FLOOR_TOP + 0.12, T.z0 - T.halfW + 2 + k * 3.6], color: k % 2 ? "#ffffff" : "#111111", canCollide: false }));
+    parts.push(part("titan_" + tag + "arch", { size: [1.2, 1.6, T.halfW * 2], position: [x, FLOOR_TOP + WALL_H + 2, T.z0], color: tag === "finish" ? "#ffd93d" : "#3ddc84", material: "neon", canCollide: false }));
+    for (const side of [-1, 1]) parts.push(part("titan_" + tag + "post", { size: [1.2, WALL_H + 3, 1.2], position: [x, FLOOR_TOP + (WALL_H + 3) / 2, T.z0 + side * (T.halfW - 0.6)], color: "#2a2f3a", material: "metal" }));
+  }
+  // boost strips in the player's lane
+  ids.titan.boostIds = [];
+  for (const bx of T.boostXs) {
+    const strip = { id: idFor("titan_boost"), size: [4, 0.2, 8], position: [bx, FLOOR_TOP + 0.14, T.laneZ], color: "#3ddc84", material: "neon", canCollide: false, behaviors: [{ type: "touchEvent", event: "sp_titan_boost", cooldownS: 0.6 }] };
+    parts.push(strip);
+    ids.titan.boostIds.push(strip.id);
+    for (let c = 0; c < 3; c++) parts.push(part("titan_chev", { shape: "wedge", size: [0.6, 0.2, 2.4], position: [bx - 1 + c * 0.9, FLOOR_TOP + 0.26, T.laneZ], rotation: [0, 90, 0], color: "#d8ffe8", material: "neon", canCollide: false }));
+  }
+  // grandstands with chequered flags
+  for (let x = 30; x < fin; x += 60) {
+    parts.push(part("titan_stand", { shape: "wedge", size: [20, 6, 4], position: [x, FLOOR_TOP + 3, T.z0 + T.halfW - 2.5], rotation: [0, 180, 0], color: "#3a4050" }));
+    parts.push(part("titan_flag", { size: [0.2, 1.6, 2.4], position: [x, FLOOR_TOP + 8.2, T.z0 + T.halfW - 2.5], color: "#f2f4fa", canCollide: false }));
+    parts.push(part("titan_pole", { shape: "cylinder", size: [0.2, 3, 0.2], position: [x, FLOOR_TOP + 7.5, T.z0 + T.halfW - 3.8], color: "#8a93a6", material: "metal", canCollide: false }));
+  }
+  const tStart = { id: idFor("titan_startpad"), shape: "cylinder", size: [4.4, 0.3, 4.4], position: [T.startX - 6, FLOOR_TOP + 0.16, T.laneZ], color: "#3ddc84", material: "neon", canCollide: false, behaviors: [{ type: "touchEvent", event: "sp_titan_start", cooldownS: 2 }] };
+  const tHome = { id: idFor("titan_homepad"), shape: "cylinder", size: [4, 0.3, 4], position: [-20, FLOOR_TOP + 0.16, T.z0], color: "#c9d2e4", material: "neon", canCollide: false, behaviors: [{ type: "touchEvent", event: "sp_boss_home", cooldownS: 2 }] };
+  parts.push(tStart, tHome);
+  ids.titan.startPad = tStart.id;
+  ids.titan.homePad = tHome.id;
+
+  // ---- the Comet Colossus arena ----
+  const Cz = COLOSSUS;
+  const R = bossByKey("colossus").arenaR;
+  parts.push(part("col_floor", { shape: "cylinder", size: [R * 2 + 4, 4, R * 2 + 4], position: [Cz.cx, FLOOR_TOP - 2, Cz.cz], color: "#120e26" }));
+  parts.push(part("col_inlay", { shape: "cylinder", size: [R * 1.2, 0.14, R * 1.2], position: [Cz.cx, FLOOR_TOP + 0.08, Cz.cz], color: "#1f1a40", canCollide: false }));
+  parts.push(part("col_ring", { shape: "ring", size: [R * 1.2, R * 1.2, 0.3], position: [Cz.cx, FLOOR_TOP + 0.12, Cz.cz], rotation: [90, 0, 0], color: "#7af0ff", material: "neon", canCollide: false }));
+  // a ring wall of 24 segments
+  const SEG = 24;
+  for (let i = 0; i < SEG; i++) {
+    const a = (i / SEG) * Math.PI * 2;
+    const segLen = 2 * Math.PI * (R + 2) / SEG + 0.6;
+    parts.push(part("col_wall", { size: [2, WALL_H, segLen], position: [Cz.cx + Math.cos(a) * (R + 2), FLOOR_TOP + WALL_H / 2, Cz.cz + Math.sin(a) * (R + 2)], rotation: [0, -a * 180 / Math.PI, 0], color: "#1a1440" }));
+    if (i % 3 === 0) parts.push(part("col_pylon", { shape: "cylinder", size: [1.4, WALL_H + 6, 1.4], position: [Cz.cx + Math.cos(a) * (R + 1), FLOOR_TOP + (WALL_H + 6) / 2, Cz.cz + Math.sin(a) * (R + 1)], color: "#7af0ff", material: "neon", canCollide: false }));
+  }
+  const cStart = { id: idFor("col_startpad"), shape: "cylinder", size: [4.4, 0.3, 4.4], position: [Cz.cx - R + 14, FLOOR_TOP + 0.16, Cz.cz], color: "#7af0ff", material: "neon", canCollide: false, behaviors: [{ type: "touchEvent", event: "sp_colossus_start", cooldownS: 2 }] };
+  const cHome = { id: idFor("col_homepad"), shape: "cylinder", size: [4, 0.3, 4], position: [Cz.cx - R + 6, FLOOR_TOP + 0.16, Cz.cz + 8], color: "#c9d2e4", material: "neon", canCollide: false, behaviors: [{ type: "touchEvent", event: "sp_boss_home", cooldownS: 2 }] };
+  parts.push(cStart, cHome);
+  ids.colossus.startPad = cStart.id;
+  ids.colossus.homePad = cHome.id;
+  return ids;
+}
+// Where each portal lands you: just inside its arena, facing the action.
+export function bossArrival(key) {
+  if (key === "titan") return { pos: [TITAN.startX - 12, FLOOR_TOP + 0.2, TITAN.laneZ], yaw: 90 };
+  const R = bossByKey("colossus").arenaR;
+  return { pos: [COLOSSUS.cx - R + 9, FLOOR_TOP + 0.2, COLOSSUS.cz - 6], yaw: 90 };
 }
 
 // ---- a Keeper: a proper single-eyed guard robot -----------------------------------
@@ -355,5 +535,7 @@ export function buildWorld(treadmillId) {
     zones.push({ key: zone.key, crateId, pedestalX: px, keeperHomeX: zoneKeeperHomeX(i), keeper: keeper.map((k) => ({ id: k.def.id, off: k.off })) });
   }
 
-  return { parts, tread, upgradeId, zones, floorLen, safeX: SAFE_X };
+  const boss = buildBossWorld(parts);
+
+  return { parts, tread, upgradeId, zones, floorLen, safeX: SAFE_X, boss };
 }
