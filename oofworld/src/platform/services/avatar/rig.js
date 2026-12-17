@@ -248,7 +248,9 @@ export function buildRig(scene, state) {
   // later is a file move, not a rewrite: they touch only `anchors`, never the rig
   // skeleton, the state or the item schema.
   const attached = { hat: null, gear: null, shirt: null, pants: null, back: null, pet: null }; // { group, prims: [{ mesh, base, spin, bob, flicker }] }
-  const ANIMATED_SLOTS = ["hat", "gear", "back", "pet"]; // the slots whose prims spin/bob
+  // shirt/pants joined 2026-12-17 so the Ice Pants' frost glints can twinkle (flicker) —
+  // a prim with no spin/bob/flicker costs one property check per step, nothing more.
+  const ANIMATED_SLOTS = ["hat", "gear", "back", "pet", "shirt", "pants"]; // the slots whose prims spin/bob
   const petWorld = { x: 0, y: 0, z: 0, has: false };     // where the pet actually is
 
   // §5.5's two effect slots. An aura is parented to the rig, so it rides along; a trail
@@ -375,7 +377,7 @@ export function buildRig(scene, state) {
 
   // §5.4's prim animation, advanced on SIM time only (never wall clock).
   function stepAttachments(step) {
-    if (!attached.hat && !attached.gear && !attached.back && !attached.pet) return;
+    if (!attached.hat && !attached.gear && !attached.back && !attached.pet && !attached.shirt && !attached.pants) return;
     attachTime += step;
     for (const slot of ANIMATED_SLOTS) {
       const current = attached[slot];

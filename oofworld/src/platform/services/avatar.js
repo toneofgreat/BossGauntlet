@@ -35,6 +35,10 @@ function emptyEquipped() {
   return { face: DEFAULT_FACE_ID, hat: null, gear: null, aura: null, trail: null, shirt: null, pants: null, pet: null, back: null, hair: null, hairColor: null };
 }
 const BUY_REASON_PREFIX = "catalog:";     // spec 07 §5.5's source token for purchases
+// §5.14: what the Insane Levitation aura plays while YOU wear it. Never sent to the room
+// (it is not on `equipped`), because only the wearer ever hears it.
+export const AURA_MUSIC_IDS = Object.freeze(["pop", "swamp", "none"]);
+export const AURA_MUSIC_DEFAULT = "pop";
 
 // ---- module state (private) --------------------------------------------------------
 let deps = {};
@@ -144,7 +148,11 @@ function sanitize(raw) {
   }
   if (equipped.hair && !hairOwned.includes(equipped.hair)) equipped.hair = null;
 
-  return { schemaVersion: SCHEMA_VERSION, bodyColors, equipped, owned, sources, hairOwned };
+  const out = { schemaVersion: SCHEMA_VERSION, bodyColors, equipped, owned, sources, hairOwned };
+  // §5.14 (2026-12-17): the Insane Levitation's music pick. Optional and additive like
+  // hair, so the schema stays 1; anything unknown is simply not kept (= the default).
+  if (AURA_MUSIC_IDS.includes(raw.auraMusic)) out.auraMusic = raw.auraMusic;
+  return out;
 }
 
 // saves.js hands out the cached domain object and expects callers to mutate it in
@@ -277,6 +285,26 @@ function randomGhostState() {
   };
 }
 
+// replaceState(raw) — the whole character at once (2026-12-17, spec 05 §5.14): what the
+// account cloud (avatar-cloud.js) restores on sign-in. It goes through the SAME sanitize
+// as a load, so a record from another build or another device can only ever produce a
+// valid state (unknown items dropped, an unowned premium colour reverted). It mutates
+// the saves-domain object in place and then saves + notifies like every other write.
+export function replaceState(raw) {
+  requireInit();
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
+  if (!src) return { ok: false, reason: "invalid" };
+  // The Insane Levitation music pick (spec 05 §5.15) is a per-device preference the
+  // cloud record does not carry: keep this device's choice unless the record names one.
+  const keepMusic = state.auraMusic;
+  const clean = sanitize({ ...src, schemaVersion: SCHEMA_VERSION });
+  if (clean.auraMusic === undefined && AURA_MUSIC_IDS.includes(keepMusic)) clean.auraMusic = keepMusic;
+  for (const key of Object.keys(state)) delete state[key];
+  Object.assign(state, clean);
+  commit();
+  return { ok: true };
+}
+
 export function createRig(customState) {
   return buildRig(deps.scene || null, customState || randomGhostState());
 }
@@ -392,6 +420,23 @@ export function grantItem(itemId, sourceSlug) {
   }
   if (deps.ui && typeof deps.ui.toast === "function") deps.ui.toast("Unlocked: " + item.name + "!");
   return { ok: true, alreadyOwned: false };
+}
+
+// ---- §5.14: the Insane Levitation's music pick ------------------------------------------
+
+export function getAuraMusic() {
+  return state && AURA_MUSIC_IDS.includes(state.auraMusic) ? state.auraMusic : AURA_MUSIC_DEFAULT;
+}
+
+// setAuraMusic("pop" | "swamp" | "none") — saved with the avatar; onChange fires so the
+// music controller and any open editor follow at once.
+export function setAuraMusic(id) {
+  requireInit();
+  if (!AURA_MUSIC_IDS.includes(id)) return { ok: false, reason: "invalid" };
+  if (state.auraMusic === id) return { ok: true };
+  state.auraMusic = id;
+  commit();
+  return { ok: true };
 }
 
 // ---- hair (§5.12) -------------------------------------------------------------------

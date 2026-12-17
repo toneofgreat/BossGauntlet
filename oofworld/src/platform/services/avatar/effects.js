@@ -10,6 +10,7 @@
 import * as THREE from "../../../../assets/vendor/three.module.js";
 import { AVATAR_TUNING } from "./animator.js";
 import { BOSS_MOTIONS, createBossAura } from "./effects-boss.js";
+import { DOOM_MOTIONS, createDoomAura } from "./effects-doom.js";
 
 const TRAIL_MAX_POINTS = AVATAR_TUNING.TRAIL_MAX_POINTS;
 const TRAIL_MIN_SPEED = 2; // §5.5: below this the avatar is not moving enough to trail
@@ -766,6 +767,10 @@ export function createAura(parent, spec) {
   } else if (BOSS_MOTIONS.includes(spec.motion)) {
     // Speed Simulator's six boss auras (2026-12-15) live in effects-boss.js.
     const m = createBossAura(parent, group, spec, held);
+    if (m) movers.push(m);
+  } else if (DOOM_MOTIONS.includes(spec.motion)) {
+    // Oof's Mountains of Doom's three reward auras (2026-12-17) live in effects-doom.js.
+    const m = createDoomAura(parent, group, spec, held);
     if (m) movers.push(m);
   }
 

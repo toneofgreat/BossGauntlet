@@ -158,7 +158,36 @@ export const FACE_OPS = Object.freeze({
     ["text", 108, 28, "\u2665", 16, "#e0245e"],
     ["text", 18, 24, "\u2665", 12, "#ff7d90"],
   ],
+  // 2026-12-17 \u2014 Oof's Mountains of Doom, Level 5: the face is too much for TV. Raised
+  // eyebrows peeking over a black CENSORED bar, a pixelated mosaic where the mouth is, and
+  // a sweat drop, because somebody clearly said something.
+  face_censored: [
+    ["arc", 40, 30, 12, 205, 335, 4, INK],
+    ["arc", 88, 30, 12, 205, 335, 4, INK],
+    ["rrect", 10, 36, 108, 28, 3, "#0b0b0b"],
+    ["rrect", 12, 38, 104, 24, 2, "#161616"],
+    ["text", 64, 51, "CENSORED", 15, "#ffffff"],
+    ...censorMosaic(38, 72, 7, 4, 8),
+    ["rrect", 34, 70, 60, 4, 1, "rgba(0,0,0,0.25)"],
+    ["circle", 112, 30, 5, "#7fd3ff"],
+    ["circle", 112, 25, 3, "#7fd3ff"],
+    ["text", 64, 113, "#@!$%", 12, "#b3200a"],
+  ],
 });
+
+// A mosaic block \u2014 cols x rows squares of `px`, coloured from a fixed lip/tooth/shadow
+// palette in a fixed scramble, so it reads as "something pixelated out" and paints the
+// same every time (no randomness: faces are compared pixel-for-pixel in tests).
+function censorMosaic(x0, y0, cols, rows, px) {
+  const pal = ["#c0392b", "#e8a0a0", "#7a1f1a", "#f2d0c0", "#d9534f", "#5a1410", "#ffffff", "#b5655a"];
+  const ops = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      ops.push(["rrect", x0 + c * px, y0 + r * px, px, px, 0, pal[(c * 5 + r * 3 + c * r) % pal.length]]);
+    }
+  }
+  return ops;
+}
 export const FACE_IDS = Object.freeze(Object.keys(FACE_OPS));
 
 // The default every unknown id resolves to (§3.1: "never crash on unknown ids").

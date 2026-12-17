@@ -186,6 +186,14 @@ export const BADGES = Object.freeze([
   B("cats.cats-50", "Crazy Cat Person", "😼", "Find 50 cats in Find The Cats."),
   B("cats.cats-75", "Purrfectionist", "🏅", "Find 75 cats in Find The Cats."),
   B("cats.cats-100", "You Are The AI Now", "🤖", "Find all 100 cats in Find The Cats."),
+  // Oof's Mountains of Doom — one per summit. Each also grants a Catalog item through
+  // the Place's own config BADGES `grants` field (the obby's hat_bunny contract).
+  B("doom.level-1", "Grassy Summit", "⛰️", "Climb the Easy Mountain in Oof's Mountains of Doom."),
+  B("doom.level-2", "Pyramid Peak", "🏜️", "Reach the top of the windy Pyramid."),
+  B("doom.level-3", "Ice Climber", "🧊", "Conquer the slippery Ice Mountain."),
+  B("doom.level-4", "Meteor Dodger", "🌋", "Climb the Volcano through the meteors."),
+  B("doom.level-5", "Everest Bones Beaten", "💀", "Summit Mount Everest and outlast Everest Bones."),
+  B("doom.level-6", "Unbelievable", "🌀", "Beat the Unbelievable Mountain."),
 ]);
 
 const defsById = new Map();

@@ -8,7 +8,7 @@
 
 import { buildLayout } from "./scripts/layout.js";
 import { ROSTER, PALETTE, KIND_MAP, REWARDS, BADGES, MUSIC_BANDS, TUNE } from "./scripts/config.js";
-import { createUI, refresh as refreshPanel, destroyUI } from "./scripts/ui.js";
+import { createUI, refresh as refreshPanel, destroyUI, showWin, winShown } from "./scripts/ui.js";
 
 export const meta = {
   slug: "obby",
@@ -353,14 +353,32 @@ function onCheckpoint(ctx, n) {
   flushSave(ctx, n === STAGE_COUNT);
 }
 
+// The pad's touchEvent re-fires every WIN_PAD_COOLDOWN_S while the avatar stands on it,
+// so the win screen only (re)opens on a FRESH arrival: one that follows a gap in touches.
+const WIN_REARM_S = 2.5;
+let lastWinTouchAt = -1e9;
+
 function onWin(ctx) {
+  const fresh = ctx.time - lastWinTouchAt > WIN_REARM_S;
+  lastWinTouchAt = ctx.time;
   payThrough(ctx, STAGE_COUNT);
-  if (!state.winner) {
+  const first = !state.winner;
+  if (first) {
     state.winner = true;
     ctx.services.badges.award("winner");
     ctx.services.economy.award(TUNE.WIN_OOFBUX, "obby:winner");
     ctx.services.ui.toast(`YOU BEAT THE OBBY! +${TUNE.WIN_OOFBUX} Oofbux`, { icon: "🏆" });
+  }
+  if (first || (fresh && !winShown(ui))) {
     ctx.engine.audio.playSfx("win");
+    const badge = BADGES.find((b) => b.id === "winner");
+    showWin(ui, {
+      first,
+      oofbux: TUNE.WIN_OOFBUX,
+      stages: STAGE_COUNT,
+      badge: badge ? badge.name : "OBBY WINNER",
+      item: "Bunny Suit",
+    });
   }
   refreshHud(ctx);
   state.dirty = true;
@@ -379,6 +397,7 @@ function onDeath(ctx) {
 
 export function init(ctx) {
   layout = buildLayout();
+  lastWinTouchAt = -1e9;
   state = sanitize(ctx.services.saves.load());
   state.lastSaveAt = -1e9;
   state.dirty = false;

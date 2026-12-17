@@ -658,6 +658,18 @@ let contactIds = new Set();           // collider ids contacted this step
 let prevContactIds = new Set();
 let contactParts = new Set();         // partIds behind contactIds (getContacts)
 
+// The Place motion seam (added 2026-12-17, ARCHITECTURE §7 amendment; first user: Oof's
+// Mountains of Doom). Every default reproduces the spec 03 §5.6 controller bit-exactly:
+// traction 1 is the instant, un-ramped horizontal velocity, a zero drift and a zero
+// fling add +0 to each axis, and `held` null skips nothing. clear() restores all of them
+// on every Place load, so a Place that never calls them is unaffected by one that did.
+let traction = 1;                     // 1 = instant (spec); <1 = per-tick blend toward the wish
+const drift = [0, 0];                 // studs/s added to horizontal motion every tick (wind)
+const fling = [0, 0];                 // horizontal impulse that survives the wish (a vine release)
+let flingDecay = 0;                   // 1/s while airborne; a landing or a wall ends it
+let held = null;                      // feet position a Place pins the avatar to (a swing)
+let heldYaw = null;
+
 // ---- small math helpers -------------------------------------------------------------
 
 function clampNum(v, lo, hi) {
@@ -942,7 +954,7 @@ function deepestContact(p, radius) {
 
 // Steps 2-3: camera-relative wish direction (the ONLY place camera yaw is applied) and
 // the instant, un-ramped horizontal velocity.
-function applyWish() {
+function applyWish(dt) {
   const mv = input && typeof input.getMoveVector === "function" ? input.getMoveVector() : null;
   const mx = mv && Number.isFinite(mv.x) ? mv.x : 0;
   const mz = mv && Number.isFinite(mv.z) ? mv.z : 0;
@@ -961,8 +973,16 @@ function applyWish() {
   const len = Math.sqrt(wx * wx + wz * wz);
   if (len > 1) { wx /= len; wz /= len; }
   const speed = effectTimer > 0 ? effectSpeed : baseWalkSpeed;
-  vel[0] = wx * speed;
-  vel[2] = wz * speed;
+  if (traction >= 1) {
+    vel[0] = wx * speed;
+    vel[2] = wz * speed;
+    return;
+  }
+  // Slippery: velocity blends toward the wish by `traction` per 1/60 s tick, so
+  // momentum survives letting go of the stick and turning takes room.
+  const k = 1 - Math.pow(1 - traction, dt * 60);
+  vel[0] += (wx * speed - vel[0]) * k;
+  vel[2] += (wz * speed - vel[2]) * k;
 }
 
 // Step 4: moving-platform / spinner carry. Position only — the avatar's yaw is never
@@ -1022,8 +1042,8 @@ function applyGravity(dt) {
 
 // Step 7.
 function moveHorizontal(dt) {
-  pos[0] += vel[0] * dt;
-  pos[2] += vel[2] * dt;
+  pos[0] += (vel[0] + drift[0] + fling[0]) * dt;
+  pos[2] += (vel[2] + drift[1] + fling[1]) * dt;
   for (let i = 0; i < SLIDE_ITERS; i++) {
     const c = deepestContact(pos, CAPSULE_RADIUS);
     if (!c) break;
@@ -1055,6 +1075,8 @@ function pushOutOfWall(c) {
   pos[2] += nz * push;
   const vn = vel[0] * nx + vel[1] * ny + vel[2] * nz;
   if (vn < 0) { vel[0] -= nx * vn; vel[1] -= ny * vn; vel[2] -= nz * vn; }
+  const fn = fling[0] * nx + fling[1] * nz;
+  if (fn < 0) { fling[0] -= nx * fn; fling[1] -= nz * fn; }
 }
 
 // Step 8.
@@ -1221,9 +1243,23 @@ function stepCharacter(dt) {
   }
   if (!enabled) return;
 
+  if (held) {
+    // A Place is driving the avatar (a vine swing): it sits where it is put, touches
+    // what it touches there, and keeps no velocity of its own until released.
+    contactIds = new Set();
+    setFeet(held);
+    zeroVelocity();
+    grounded = false;
+    groundColliderId = null;
+    if (heldYaw !== null) yaw = heldYaw;
+    buildContacts();
+    syncAvatar();
+    return;
+  }
+
   contactIds = new Set();
   const wasGrounded = grounded;
-  applyWish();
+  applyWish(dt);
   applyCarry(dt);
   const jumped = applyJump();
   gravityDy = 0;                 // stays 0 when grounded: step 8 then integrates plainly
@@ -1233,6 +1269,13 @@ function stepCharacter(dt) {
   if (skipSnap) skipSnap = false;
   else groundSnap(wasGrounded, jumped);
   conveyorPush(dt);
+  if (fling[0] !== 0 || fling[1] !== 0) {
+    if (grounded) { fling[0] = 0; fling[1] = 0; }
+    else if (flingDecay > 0) {
+      const f = Math.exp(-flingDecay * dt);
+      fling[0] *= f; fling[1] *= f;
+    }
+  }
   buildContacts();
   updateFacing(dt);
   syncAvatar();
@@ -1262,6 +1305,13 @@ function zeroVelocity() {
   vel[0] = 0; vel[1] = 0; vel[2] = 0;
 }
 
+function clearFlingAndHold() {
+  fling[0] = 0; fling[1] = 0;
+  flingDecay = 0;
+  held = null;
+  heldYaw = null;
+}
+
 function markRenderJumpCut() {
   // Relocations are instant: collapse prev onto cur so getRenderTransform never lerps
   // the avatar across the world (spec 03 §5.9; the camera jump-cuts on the same events).
@@ -1278,6 +1328,7 @@ function setFeet(feetPos) {
 function relocateToCheckpoint() {
   setFeet(checkpoint.feetPos);
   zeroVelocity();
+  clearFlingAndHold();
   grounded = false;
   groundColliderId = null;
   coyoteFrames = 0;
@@ -1333,6 +1384,7 @@ export function spawnAt(feetPos, yawDeg = 0) {
   checkpoint = { index: -1, feetPos: cloneVec3(feetPos) };
   setFeet(feetPos);
   zeroVelocity();
+  clearFlingAndHold();
   yaw = wrapAngle(yawDeg * DEG);
   grounded = false;
   groundColliderId = null;
@@ -1358,6 +1410,7 @@ export function spawnAt(feetPos, yawDeg = 0) {
 export function teleport(feetPos, yawDeg) {
   setFeet(feetPos);
   zeroVelocity();
+  clearFlingAndHold();
   if (Number.isFinite(yawDeg)) yaw = wrapAngle(yawDeg * DEG);
   groundColliderId = null;   // never carry over the old ground's motion
   skipSnap = true;
@@ -1457,8 +1510,10 @@ export function getPosition() {
   return cloneVec3(pos);
 }
 
+// The velocity the avatar actually moves at: the walk/jump velocity plus the motion seam's
+// drift and fling (both zero unless a Place set them, so this is `vel` everywhere else).
 export function getVelocity() {
-  return cloneVec3(vel);
+  return [vel[0] + drift[0] + fling[0], vel[1], vel[2] + drift[1] + fling[1]];
 }
 
 export function isGrounded() {
@@ -1477,6 +1532,56 @@ export function getRenderTransform(alpha) {
     ],
     yaw: wrapAngle(prevYaw + wrapAngle(yaw - prevYaw) * a),
   };
+}
+
+// ---- the Place motion seam (ARCHITECTURE §7, amended 2026-12-17) -------------------
+
+// 1 restores the spec's instant horizontal velocity; lower is slipperier (0.02..1).
+export function setTraction(t) {
+  if (Number.isFinite(t)) traction = clampNum(t, 0.02, 1);
+}
+
+export function getTraction() {
+  return traction;
+}
+
+// A constant horizontal push (wind), studs/s, applied on the ground and in the air.
+export function setDrift(x, z) {
+  drift[0] = Number.isFinite(x) ? clampNum(x, -60, 60) : 0;
+  drift[1] = Number.isFinite(z) ? clampNum(z, -60, 60) : 0;
+}
+
+// Launch with a horizontal impulse that SURVIVES the next tick's wish (a plain launch's
+// horizontal part is overwritten by the wish at traction 1). It decays at `decayPerS`
+// while airborne and ends on landing or against a wall. Releases a hold.
+export function flingBy(v, decayPerS = 0) {
+  if (!Array.isArray(v) || v.length < 3 || !v.every(Number.isFinite)) return;
+  held = null;
+  heldYaw = null;
+  fling[0] = clampNum(v[0], -200, 200);
+  fling[1] = clampNum(v[2], -200, 200);
+  flingDecay = Number.isFinite(decayPerS) ? Math.max(0, decayPerS) : 0;
+  vel[0] = 0; vel[2] = 0;
+  vel[1] = clampNum(v[1], -TERMINAL, 200);
+  grounded = false;
+  groundColliderId = null;
+  bufferFrames = 0;
+}
+
+// Pin the avatar's feet to a point every tick (null releases). The tick-start prev
+// transform is kept, so a Place moving the point smoothly gets a smooth avatar.
+export function setHeld(feetPos, yawDeg) {
+  if (!Array.isArray(feetPos) || feetPos.length < 3 || !feetPos.every(Number.isFinite)) {
+    held = null;
+    heldYaw = null;
+    return;
+  }
+  held = cloneVec3(feetPos);
+  heldYaw = Number.isFinite(yawDeg) ? wrapAngle(yawDeg * DEG) : null;
+}
+
+export function isHeld() {
+  return held !== null;
 }
 
 // Sets velocity outright (bounce pads, games). Un-grounds and clears the jump buffer so
@@ -1515,6 +1620,9 @@ export function clear() {
   effectSpeed = WALK_SPEED;
   effectTimer = 0;
   gravity = GRAVITY;              // reset on Place load (spec 04 §5.7)
+  traction = 1;                   // the motion seam, likewise
+  drift[0] = 0; drift[1] = 0;
+  clearFlingAndHold();
   dying = false;
   deathTimer = 0;
   graceTimer = 0;

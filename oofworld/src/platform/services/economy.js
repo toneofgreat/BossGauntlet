@@ -54,6 +54,10 @@ export const SOURCE_CAPS = Object.freeze({
   // finds can land in one window, so 1000 is the honest ceiling. Under the "*" fallback
   // of 100 a late-tier cat would silently pay a fifth of what its card promises.
   cats: 1000,
+  // Oof's Mountains of Doom: one first-summit award per level, paid once ever. The
+  // largest is the Unbelievable mountain's 1000, and no two summits can fall inside one
+  // minute of honest play (each is a full climb), so 1000 is the ceiling.
+  doom: 1000,
 });
 
 const REASON_RE = /^[a-z][a-z0-9:._-]*$/;

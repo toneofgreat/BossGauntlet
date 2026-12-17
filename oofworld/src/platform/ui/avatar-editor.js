@@ -22,6 +22,7 @@ import {
 import {
   HAIR_STYLES, getHairStyle, normalizeHairColor, paintHair, hexToHsl, hslToHex, hairMode,
 } from "../services/avatar/hair.js";
+import { MUSIC_CHOICES, AURA_ITEM_ID } from "../services/aura-music.js";
 
 const TABS = [
   { id: "bodycolor", label: "Body" },
@@ -472,7 +473,11 @@ function createCustomizer(deps, opts) {
     const name = el("div", "font-size:11px;overflow:hidden;text-overflow:ellipsis;"
       + "white-space:nowrap;", item.name);
     const price = el("div", "font-size:11px;color:#9aa3b8;",
-      owned ? "Owned" : item.grantOnly ? "🔒 " + (item.sourcePlace || "reward") : "⬡ " + item.price);
+      owned ? "Owned"
+        // §5.14: a reward row names exactly where it comes from ("🏔️ Mountains of Doom – Level 3 reward")
+        : item.rewardLabel ? item.rewardLabel
+        : item.grantOnly ? "🔒 " + (item.sourcePlace || "reward") : "⬡ " + item.price);
+    if (!owned && item.rewardLabel) { price.title = item.rewardLabel; price.dataset.reward = "1"; }
     node.append(img, name, price);
     node.addEventListener("click", () => {
       selected = item.id;
@@ -494,10 +499,29 @@ function createCustomizer(deps, opts) {
       return a.name.localeCompare(b.name);
     });
     if (tab === "grass") renderGrassHead(pool.length - items.length);
+    if (tab === "aura" && avatar.owns(AURA_ITEM_ID) && typeof avatar.setAuraMusic === "function") renderAuraMusicHead();
     for (const item of items) grid.appendChild(tile(item));
     if (tab === "grass") {
       for (const s of HAIR_STYLES) if (s.set === "grass" && avatar.ownsHair && avatar.ownsHair(s.id)) grid.appendChild(setHairTile(s));
     }
+  }
+
+  // §5.14: the Insane Levitation's music, picked here (or on the HUD pill while worn).
+  function renderAuraMusicHead() {
+    const row = el("div", "grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 4px;");
+    row.dataset.auraMusic = "1";
+    row.appendChild(el("div", "font-size:12px;color:#9aa3b8;margin-right:4px;", "🎵 Insane Levitation music:"));
+    const cur = avatar.getAuraMusic();
+    for (const c of MUSIC_CHOICES) {
+      const on = c.id === cur;
+      const chip = el("button", "min-height:36px;padding:0 12px;border:none;border-radius:9px;font-size:12px;"
+        + "font-weight:700;cursor:pointer;" + (on ? "background:#ff4fd8;color:#0c0e14;" : "background:#171a21;color:#9aa3b8;"),
+      c.icon + " " + c.label);
+      chip.dataset.music = c.id;
+      chip.addEventListener("click", () => { avatar.setAuraMusic(c.id); render(); });
+      row.appendChild(chip);
+    }
+    grid.appendChild(row);
   }
 
   // The Grass tab's banner: what this shelf is, and (without naming prices, because

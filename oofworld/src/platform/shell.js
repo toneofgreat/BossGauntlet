@@ -21,6 +21,7 @@ import { createNet, resolveRelayUrl, isOfficialHost } from "./services/net.js";
 import { createRemotePlayers } from "./services/remote-players.js";
 import { createAccount } from "./services/account.js";
 import { createGames } from "./services/games.js";
+import { createAvatarCloud } from "./services/avatar-cloud.js";
 import { openSignIn } from "./ui/signin.js";
 import { createChat } from "./ui/chat.js";
 import { mountGamesPanel } from "./ui/games-panel.js";
@@ -33,7 +34,7 @@ import { createCrate } from "./ui/crate.js";
 import { createBuild } from "./services/build.js";
 import { createGearActions } from "./services/gear-actions.js";
 import { mountOofTools } from "./ui/ooftools.js";
-import { getAllItems, getItem } from "./services/avatar/catalog-data.js";
+import { getAllItems, getItem, DOOM_REWARD_IDS } from "./services/avatar/catalog-data.js";
 import { mountSettingsRows } from "./ui/settings.js";
 import { openAvatarEditor, closeAvatarEditor } from "./ui/avatar-editor.js";
 // The namespace too: the front page mounts the editor inline when avatar-editor.js
@@ -41,6 +42,8 @@ import { openAvatarEditor, closeAvatarEditor } from "./ui/avatar-editor.js";
 // that is not there would fail this whole module at link time.
 import * as avatarEditorMod from "./ui/avatar-editor.js";
 import { createFrontPage } from "./ui/front-page.js";
+import { createAuraMusicController } from "./services/aura-music.js";
+import { createAuraMusicHud } from "./ui/aura-music-hud.js";
 
 // ---------------------------------------------------------------------------
 // tuning constants — spec 06 §6 (the single source for these numbers)
@@ -123,7 +126,11 @@ const PLACES = [
   { slug: "cats",    hidden: false, name: "Find The Cats",            icon: "🐱", portalColor: "#f39c12",
     description: "Cats are hiding all over the world. Find every one — some take a puzzle to reach.",
     module: "../games/cats/game.js",   data: "../games/cats/place.json" },
-  { slug: "demo",    hidden: true,  name: "Demo Yard",                icon: "🧪", portalColor: null,
+  // Oof's Mountains of Doom (added 2026-12-17): six mountains climbed from a base camp.
+  { slug: "doom",    hidden: false, name: "Oof's Mountains of Doom",  icon: "🌋", portalColor: "#ff5722",
+    description: "Six mountains, from a gentle vine climb to the Unbelievable. Beat each summit for a reward — and a certain skeleton waits on top of Everest.",
+    module: "../games/doom/game.js",   data: "../games/doom/place.json" },
+  { slug: "demo",   hidden: true,  name: "Demo Yard",                icon: "🧪", portalColor: null,
     module: "../games/demo/game.js",   data: "../games/demo/place.json" }, // smoke fixture
 ];
 
@@ -197,6 +204,7 @@ let remotes = null;
 // through a portal. `chat` is per-session too, but its LOG is cleared per room.
 let account = null;
 let gamesSvc = null;
+let avatarCloud = null; // spec 05 §5.14 — your character follows your account
 let chatUi = null;
 let signInShown = false;
 let friendsSvc = null;
@@ -213,6 +221,10 @@ let hammerBtn = null;
 let hammerCd = 0;
 let hammerLabelSec = -1;
 const hammerSeen = new Set();
+// Spec 05 §5.15: the Insane Levitation aura's music (only the LOCAL wearer's plays) and its
+// HUD pill. Built in buildUi, ticked in stepOnce, both survive travel.
+let auraMusic = null;
+let auraMusicHud = null;
 const HAMMER_ID = "gear_timehammer";
 const HAMMER_CD_S = 45;
 let pendingSlug = null;
@@ -796,6 +808,24 @@ function buildHammerButton() {
   hammerBtn = b;
   if (avatarService && typeof avatarService.onChange === "function") avatarService.onChange(refreshHammerButton);
   refreshHammerButton();
+}
+
+function buildAuraMusic() {
+  if (auraMusic || !avatarService || !audio) return;
+  try {
+    auraMusic = createAuraMusicController({
+      avatar: avatarService,
+      audio,
+      placeTrack: () => (placeHandle && placeHandle.data ? placeHandle.data.music || null : null),
+    });
+    auraMusicHud = createAuraMusicHud({ avatar: avatarService, controller: auraMusic });
+    auraMusic.sync();
+    // A Place that loads starts its own track (engine place.js); hand the floor back to the
+    // aura's song straight away rather than at the next once-a-second tick.
+    platformBus.on("place:loaded", () => { if (auraMusic) auraMusic.tick(1); });
+  } catch (err) {
+    console.warn("[oof] aura music unavailable", err && err.message);
+  }
 }
 
 function refreshHammerButton() {
@@ -1634,6 +1664,7 @@ function friendsService() {
 async function maybeSignIn() {
   const acc = accountService();
   if (!acc.available()) return;
+  startAvatarCloud(); // before restore(), so the restored session's sync is not missed
   // Restore ALWAYS, including under ?smoke=1. Who you are is not a UI concern: chat
   // attribution, the player list, friends and visits all read it, and skipping this was
   // leaving a seeded session signed out — which is exactly how the first run of
@@ -1646,10 +1677,37 @@ async function maybeSignIn() {
   openSignInNow();
 }
 
+// spec 05 §5.14 (2026-12-17): the signed-in player's character is kept on their account
+// (a private "oofav:<id>" record — see services/avatar-cloud.js). Started only when a
+// server is configured; a guest never triggers a request.
+function startAvatarCloud() {
+  if (avatarCloud || !avatarService || typeof avatarService.replaceState !== "function") return;
+  const acc = accountService();
+  if (!acc.available()) return;
+  avatarCloud = createAvatarCloud({
+    account: acc,
+    avatar: {
+      getState: () => avatarService.getState(),
+      onChange: (fn) => avatarService.onChange(fn),
+      replaceState: (st) => avatarService.replaceState(st),
+    },
+    onRestored: (_st, changed) => {
+      if (changed) uiToast("Welcome back — your character is here!", { icon: "🧍" });
+    },
+  });
+  avatarCloud.start();
+  window.addEventListener("pagehide", () => avatarCloud.flush());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") avatarCloud.flush();
+  });
+  debugHandle.avatarCloud = () => avatarCloud.status();
+}
+
 // The front page's "Sign in" chip and button come straight here: the player asked.
 function openSignInNow() {
   const acc = accountService();
   if (!acc.available() || acc.signedIn() || signInShown) return;
+  startAvatarCloud(); // a server set up after boot (Settings) starts it here
   signInShown = true;
   openSignIn({
     account: acc,
@@ -1765,6 +1823,9 @@ function buildCtx(emitter, slug) {
         setOffset: (v) => cameraCtl.setOffset(v),
         shake: (intensity, durationS) => cameraCtl.shake(intensity, durationS),
         reset: () => cameraCtl.reset(),
+        // DEGREES, same convention as teleport/spawnYaw: point the camera behind an avatar
+        // that a Place just teleported to face somewhere (added for doom, 2026-12-17).
+        setYaw: (deg) => cameraCtl.setYaw(deg * DEG),
         worldToScreen: (pos) => cameraCtl.worldToScreen(pos),
       },
       // The renderer seam (spec 04 §5.7, added 2026-09-25). Two methods, both of which a
@@ -1834,6 +1895,15 @@ function buildCtx(emitter, slug) {
       setJumpPower: (n) => physics.setJumpPower(n),
       getJumpPower: () => physics.getJumpPower(),
       setCheckpoint: (pos) => physics.setCheckpoint(pos),
+      // The motion seam (ARCHITECTURE §7, amended 2026-12-17): ice, wind and vine swings.
+      // Every one is reset by the engine on the next Place load.
+      setTraction: (t) => physics.setTraction(t),
+      getTraction: () => physics.getTraction(),
+      setDrift: (x, z) => physics.setDrift(x, z),
+      fling: (v, decayPerS) => physics.flingBy(v, decayPerS),
+      hold: (feetPos, yawDeg) => physics.setHeld(feetPos, yawDeg),
+      release: () => physics.setHeld(null),
+      isHeld: () => physics.isHeld(),
     },
     services: {
       economy: economy.createCtxApi(),
@@ -2457,6 +2527,7 @@ function stepOnce(dt) {
   if (buildSvc) buildSvc.update(dt);
   if (gearSvc) gearSvc.update(dt);
   tickHammer(dt); // Time Hammer: cooldown + "did a peer fling me into the void?"
+  if (auraMusic) auraMusic.tick(dt);
   if (ctx && gameMod && !updateHalted) {
     ctx.time += dt;
     try {
@@ -2584,6 +2655,7 @@ function buildUi(warnings) {
   hud = createHud({ economy, avatar: hudAvatarAdapter(), audio, ui }, platformBus);
   buildFrontPage(); // spec 06 §5.7 — hidden until the first route lands on it
   buildHammerButton(); // the cross-Place Time Hammer button (shown only when owned + equipped)
+  buildAuraMusic();
   platformBus.on("platform:navigate", (payload) => {
     if (payload && payload.slug) navigate(payload.slug);
   });
@@ -2699,6 +2771,17 @@ if (smokeMode) {
   };
   debugHandle.grant = (n) => economy.award(n, "smoke:grant");
   debugHandle.balance = () => economy.getBalance();
+  // Spec 05 §5.15: Oof's Mountains of Doom's six rewards, for scenario:doomitems — grant
+  // them all through the real grant door, and read the aura-music controller's state.
+  debugHandle.doomItems = {
+    ids: () => DOOM_REWARD_IDS.slice(),
+    grantAll: () => DOOM_REWARD_IDS.map((id) => ({ id, r: avatarService.grantItem(id, "smoke") })),
+    equip: (id) => avatarService.equip(id),
+    music: () => (auraMusic ? Object.assign(auraMusic.state(), {
+      beat: auraMusic.player.beat(), speech: auraMusic.player.speechUsable(),
+      hud: (() => { const b = document.getElementById("oof-aura-music"); return b ? { shown: b.style.display !== "none", text: b.textContent } : null; })(),
+    }) : null),
+  };
   debugHandle.hasBadge = (id) => (ctx ? ctx.services.badges.has(id) : false);
   // The front page has no ctx, so a scenario that left a Place asks the net service here
   // whether anybody is still hidden (spec 13 §5.4: hiding never outlives its Place).

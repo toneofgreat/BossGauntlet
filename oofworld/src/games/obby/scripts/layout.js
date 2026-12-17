@@ -13,7 +13,11 @@ import { DIFFS, ROSTER, HEADINGS, ANCHOR, TUNE, FEAS, mulberry32 } from "./confi
 export const LAYOUT_VERSION = "1";
 
 // The last roster row: its exit carries the winners' area instead of an onward hop.
-const FINAL_STAGE = 90;
+// DERIVED from the roster, never a literal. It was the literal 90 until 2026-12-17: when
+// Not Possible (91-93) was appended, the winners' area stayed glued to stage 90's exit,
+// stage 91 hopped on from the gold terrace, and the real end of the chart (93) led
+// nowhere — finishing the Not Possible Gauntlet could never fire a win.
+const FINAL_STAGE = ROSTER[ROSTER.length - 1].n;
 
 const LAT_LEASH = 10; // §5.5 step 1: how far a hop may wander off the row centre line
 const CP_GAP = 2.5; // §5.4 step 2: every non-first checkpoint hops in at this gap
@@ -936,7 +940,7 @@ export function buildLayout() {
     // §5.14's scenery runs in a SECOND pass (below), not here: a stage's props have to
     // keep clear of the next stage's path too, and that path does not exist yet.
     decorQueue.push({ row, stage, d, heading: st.heading });
-    api.maybeConnector();
+    if (row.n !== FINAL_STAGE) api.maybeConnector(); // nothing comes after the winners' area
   }
 
   // §5.14 — the scenery pass, over the finished chart. Each stage's props are placed

@@ -1990,8 +1990,129 @@ export const PLACE_REWARDS = [
       particles: null,
     },
   },
+  // ---- 2026-12-17: Oof's Mountains of Doom — one reward per level ---------------------
+  //
+  // Granted by that Place through avatar.grantItem(<id>, slug) when a level is beaten; never
+  // for sale (grantOnly, price null). `rewardLabel` is what a LOCKED tile says in the editor
+  // (spec 05 §5.15), so a player can see where each one comes from. Not `secret`: they are
+  // meant to be seen and chased. The three auras are drawn by effects-doom.js.
+  {
+    // Level 1 (the easy mountain): a shirt of living turf — a grass-textured body under
+    // tufts of real blades that lean out of it, with little flowers growing through.
+    id: "shirt_grassy", name: "Grassy Shirt", type: "shirt",
+    price: null, rarity: "rare", grantOnly: true, sourcePlace: "Oof's Mountains of Doom",
+    rewardLabel: "🏔️ Mountains of Doom – Level 1 reward",
+    appearance: {
+      prims: [
+        { shape: "box", size: [2.06,2.02,1.08], offset: [0,0,0], rotation: [0,0,0], color: "#3d8f35", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "box", size: [2.1,0.16,1.12], offset: [0,0.93,0], rotation: [0,0,0], color: "#2a6b25", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "box", size: [2.1,0.14,1.12], offset: [0,-0.93,0], rotation: [0,0,0], color: "#2f7a2a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.55,0.17], offset: [-0.82,-0.62,-0.6], rotation: [-16,0,-10], color: "#5fc84a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.55,0.17], offset: [-0.492,-0.54,-0.6], rotation: [-16,0,10], color: "#3ea83a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.55,0.17], offset: [-0.164,-0.62,-0.6], rotation: [-16,0,-10], color: "#8be04a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.55,0.17], offset: [0.164,-0.54,-0.6], rotation: [-16,0,10], color: "#4cb840", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.55,0.17], offset: [0.492,-0.62,-0.6], rotation: [-16,0,-10], color: "#5fc84a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.55,0.17], offset: [0.82,-0.54,-0.6], rotation: [-16,0,10], color: "#3ea83a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.45,0.17], offset: [-0.82,0.08,-0.6], rotation: [-12,0,-10], color: "#8be04a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.45,0.17], offset: [-0.41,0.16,-0.6], rotation: [-12,0,10], color: "#4cb840", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.45,0.17], offset: [0,0.08,-0.6], rotation: [-12,0,-10], color: "#5fc84a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.45,0.17], offset: [0.41,0.16,-0.6], rotation: [-12,0,10], color: "#3ea83a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.45,0.17], offset: [0.82,0.08,-0.6], rotation: [-12,0,-10], color: "#8be04a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.55,0.17], offset: [-0.82,-0.62,0.6], rotation: [16,0,-10], color: "#4cb840", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.55,0.17], offset: [-0.41,-0.54,0.6], rotation: [16,0,10], color: "#5fc84a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.55,0.17], offset: [0,-0.62,0.6], rotation: [16,0,-10], color: "#3ea83a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.55,0.17], offset: [0.41,-0.54,0.6], rotation: [16,0,10], color: "#8be04a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.55,0.17], offset: [0.82,-0.62,0.6], rotation: [16,0,-10], color: "#4cb840", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.5,0.17], offset: [-1.08,-0.6,-0.2], rotation: [0,0,18], color: "#5fc84a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.15,0.42,0.15], offset: [-1.08,-0.45,0.25], rotation: [0,0,14], color: "#3ea83a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.17,0.5,0.17], offset: [1.08,-0.6,-0.2], rotation: [0,0,-18], color: "#8be04a", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.15,0.42,0.15], offset: [1.08,-0.45,0.25], rotation: [0,0,-14], color: "#4cb840", material: "grass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "star", size: [0.36,0.36,0.06], offset: [-0.55,0.5,-0.57], rotation: [0,0,18], color: "#ff8ad8", material: "plastic", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "sphere", size: [0.13,0.13,0.13], offset: [-0.55,0.5,-0.61], rotation: [0,0,0], color: "#ffd23f", material: "neon", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "star", size: [0.36,0.36,0.06], offset: [0.52,0.32,-0.57], rotation: [0,0,18], color: "#ffffff", material: "plastic", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "sphere", size: [0.13,0.13,0.13], offset: [0.52,0.32,-0.61], rotation: [0,0,0], color: "#ffd23f", material: "neon", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "star", size: [0.36,0.36,0.06], offset: [0.05,-0.32,-0.57], rotation: [0,0,18], color: "#8fd3ff", material: "plastic", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "sphere", size: [0.13,0.13,0.13], offset: [0.05,-0.32,-0.61], rotation: [0,0,0], color: "#ffd23f", material: "neon", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "star", size: [0.36,0.36,0.06], offset: [-0.7,-0.2,-0.57], rotation: [0,0,18], color: "#ffd93d", material: "plastic", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "sphere", size: [0.13,0.13,0.13], offset: [-0.7,-0.2,-0.61], rotation: [0,0,0], color: "#ffd23f", material: "neon", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "star", size: [0.36,0.36,0.06], offset: [0.3,0.45,0.57], rotation: [0,0,18], color: "#ff8ad8", material: "plastic", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "sphere", size: [0.13,0.13,0.13], offset: [0.3,0.45,0.61], rotation: [0,0,0], color: "#ffd23f", material: "neon", transparency: 0, spin: 0, bob: null, flicker: null },
+      ],
+      particles: null,
+    },
+  },
+  {
+    // Level 2 (the pyramid in the foggy desert wind).
+    id: "aura_desert_fog", name: "Desert Fog", type: "aura",
+    price: null, rarity: "epic", grantOnly: true, sourcePlace: "Oof's Mountains of Doom",
+    rewardLabel: "🏔️ Mountains of Doom – Level 2 reward",
+    appearance: { motion: "desertfog", colors: ["#d9b27a", "#ffd79a", "#a8794a"] },
+  },
+  {
+    // Level 3 (the ice mountain): translucent ice legs with crystal spikes, a frost cuff,
+    // icicles off the belt and glints that twinkle (prim `flicker`).
+    id: "pants_ice", name: "Ice Pants", type: "pants",
+    price: null, rarity: "epic", grantOnly: true, sourcePlace: "Oof's Mountains of Doom",
+    rewardLabel: "🏔️ Mountains of Doom – Level 3 reward",
+    appearance: {
+      prims: [
+        { shape: "box", size: [2.08,0.72,1.08], offset: [0,-0.66,0], rotation: [0,0,0], color: "#a9e6ff", material: "ice", transparency: 0.22, spin: 0, bob: null, flicker: null },
+        { shape: "box", size: [2.12,0.14,1.12], offset: [0,-0.3,0], rotation: [0,0,0], color: "#e8fbff", material: "glass", transparency: 0, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.1,0.34,0.1], offset: [-0.75,-0.48,-0.57], rotation: [180,0,0], color: "#dff7ff", material: "ice", transparency: 0.15, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.1,0.34,0.1], offset: [-0.25,-0.48,-0.57], rotation: [180,0,0], color: "#dff7ff", material: "ice", transparency: 0.15, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.1,0.34,0.1], offset: [0.25,-0.48,-0.57], rotation: [180,0,0], color: "#dff7ff", material: "ice", transparency: 0.15, spin: 0, bob: null, flicker: null },
+        { shape: "cone", size: [0.1,0.34,0.1], offset: [0.75,-0.48,-0.57], rotation: [180,0,0], color: "#dff7ff", material: "ice", transparency: 0.15, spin: 0, bob: null, flicker: null },
+        { shape: "star", size: [0.2,0.2,0.04], offset: [-0.55,-0.62,-0.56], rotation: [0,0,0], color: "#ffffff", material: "neon", transparency: 0, spin: 0, bob: null, flicker: {amp: 0.85, hz: 1.7} },
+        { shape: "star", size: [0.16,0.16,0.04], offset: [0.6,-0.8,-0.56], rotation: [0,0,0], color: "#c8f4ff", material: "neon", transparency: 0, spin: 0, bob: null, flicker: {amp: 0.85, hz: 2.3} },
+        { shape: "box", size: [1.08,1.92,1.08], offset: [0,-0.98,0], rotation: [0,0,0], color: "#9fdcff", material: "ice", transparency: 0.25, spin: 0, bob: null, flicker: null, limb: "leftLeg" },
+        { shape: "box", size: [1.14,0.28,1.14], offset: [0,-1.86,0], rotation: [0,0,0], color: "#f4fbff", material: "snow", transparency: 0, spin: 0, bob: null, flicker: null, limb: "leftLeg" },
+        { shape: "diamond", size: [0.24,0.46,0.24], offset: [0.56,-0.7,0], rotation: [0,0,-25], color: "#dff7ff", material: "ice", transparency: 0.1, spin: 0, bob: null, flicker: null, limb: "leftLeg" },
+        { shape: "diamond", size: [0.2,0.36,0.2], offset: [0.56,-1.3,0.2], rotation: [0,0,-30], color: "#c8f0ff", material: "ice", transparency: 0.1, spin: 0, bob: null, flicker: null, limb: "leftLeg" },
+        { shape: "diamond", size: [0.2,0.34,0.2], offset: [0,-1.15,-0.56], rotation: [-20,0,0], color: "#e8fbff", material: "ice", transparency: 0.1, spin: 0, bob: null, flicker: null, limb: "leftLeg" },
+        { shape: "star", size: [0.18,0.18,0.04], offset: [-0.25,-0.55,-0.56], rotation: [0,0,0], color: "#ffffff", material: "neon", transparency: 0, spin: 0, bob: null, flicker: {amp: 0.9, hz: 1.9}, limb: "leftLeg" },
+        { shape: "star", size: [0.14,0.14,0.04], offset: [0.28,-1.45,-0.56], rotation: [0,0,0], color: "#c8f4ff", material: "neon", transparency: 0, spin: 0, bob: null, flicker: {amp: 0.9, hz: 1.3}, limb: "leftLeg" },
+        { shape: "box", size: [1.08,1.92,1.08], offset: [0,-0.98,0], rotation: [0,0,0], color: "#9fdcff", material: "ice", transparency: 0.25, spin: 0, bob: null, flicker: null, limb: "rightLeg" },
+        { shape: "box", size: [1.14,0.28,1.14], offset: [0,-1.86,0], rotation: [0,0,0], color: "#f4fbff", material: "snow", transparency: 0, spin: 0, bob: null, flicker: null, limb: "rightLeg" },
+        { shape: "diamond", size: [0.24,0.46,0.24], offset: [-0.56,-0.7,0], rotation: [0,0,25], color: "#dff7ff", material: "ice", transparency: 0.1, spin: 0, bob: null, flicker: null, limb: "rightLeg" },
+        { shape: "diamond", size: [0.2,0.36,0.2], offset: [-0.56,-1.3,0.2], rotation: [0,0,30], color: "#c8f0ff", material: "ice", transparency: 0.1, spin: 0, bob: null, flicker: null, limb: "rightLeg" },
+        { shape: "diamond", size: [0.2,0.34,0.2], offset: [0,-1.15,-0.56], rotation: [-20,0,0], color: "#e8fbff", material: "ice", transparency: 0.1, spin: 0, bob: null, flicker: null, limb: "rightLeg" },
+        { shape: "star", size: [0.18,0.18,0.04], offset: [0.25,-0.55,-0.56], rotation: [0,0,0], color: "#ffffff", material: "neon", transparency: 0, spin: 0, bob: null, flicker: {amp: 0.9, hz: 2.6}, limb: "rightLeg" },
+        { shape: "star", size: [0.14,0.14,0.04], offset: [-0.28,-1.45,-0.56], rotation: [0,0,0], color: "#c8f4ff", material: "neon", transparency: 0, spin: 0, bob: null, flicker: {amp: 0.9, hz: 2.1}, limb: "rightLeg" },
+      ],
+      particles: null,
+    },
+  },
+  {
+    // Level 4 (the volcano).
+    id: "aura_meteors", name: "Falling Meteors", type: "aura",
+    price: null, rarity: "legendary", grantOnly: true, sourcePlace: "Oof's Mountains of Doom",
+    rewardLabel: "🏔️ Mountains of Doom – Level 4 reward",
+    appearance: { motion: "meteors", colors: ["#ff6a1a", "#ffe48a", "#4a2412"] },
+  },
+  {
+    // Level 5 (Mount Everest): a black CENSORED bar over the eyes and a pixelated mosaic
+    // where the mouth should be. faces.js paints it (FACE_OPS.face_censored).
+    id: "face_censored", name: "Censored Face", type: "face",
+    price: null, rarity: "legendary", grantOnly: true, sourcePlace: "Oof's Mountains of Doom",
+    rewardLabel: "🏔️ Mountains of Doom – Level 5 reward",
+    appearance: { ops: null },
+  },
+  {
+    // Level 6 (the unbelievable mountain): you levitate inside a rainbow light show, with
+    // music of your choice (services/aura-music.js; only YOUR copy ever plays sound).
+    id: "aura_insane_levitate", name: "Insane Levitation", type: "aura",
+    price: null, rarity: "mythical", grantOnly: true, sourcePlace: "Oof's Mountains of Doom",
+    rewardLabel: "🏔️ Mountains of Doom – Level 6 reward",
+    appearance: { motion: "insanelevitate", colors: ["#ff36c8", "#7af0ff", "#ffd93d", "#3ddc84"] },
+  },
   // region:place-rewards:end
 ];
+
+// The Mountains of Doom ids, in level order — what the Place grants and what the smoke
+// scenario equips. Exported so neither has to retype them.
+export const DOOM_REWARD_IDS = Object.freeze([
+  "shirt_grassy", "aura_desert_fog", "pants_ice", "aura_meteors", "face_censored", "aura_insane_levitate",
+]);
 
 function deepFreeze(value) {
   if (value === null || typeof value !== "object" || Object.isFrozen(value)) return value;

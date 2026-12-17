@@ -69,6 +69,8 @@ export function gameThumb(opts = {}) {
 
   const seed = hashKey(opts.key);
   const rand = seeded(seed);
+  // Places with a painted scene of their own (2026-12-17: doom) skip the generic cubes
+  if (opts.key === "doom") { paintDoom(g, width, height, rand); return canvas; }
   const base = hexToHsl(opts.color);
   const hue = base ? base.h : seed % 360;
 
@@ -151,4 +153,107 @@ export function gameThumb(opts = {}) {
   g.fillStyle = vig;
   g.fillRect(0, 0, width, height);
   return canvas;
+}
+
+// Oof's Mountains of Doom: a crying noob at the foot of an ERUPTING volcano — lava spray,
+// smoke, glowing lava rivers. Pure 2D canvas like the rest of this file.
+function paintDoom(g, w, h, rand) {
+  const sky = g.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, "#1a0b12");
+  sky.addColorStop(0.55, "#6b1a12");
+  sky.addColorStop(1, "#ff7a2a");
+  g.fillStyle = sky;
+  g.fillRect(0, 0, w, h);
+  const cx = w * 0.56, peakY = h * 0.3, baseY = h * 0.86;
+  // smoke column
+  for (let i = 0; i < 14; i++) {
+    const t = i / 13;
+    const r = w * (0.06 + t * 0.12);
+    g.fillStyle = `rgba(${40 + i * 3},${30 + i * 2},${34 + i * 2},${0.75 - t * 0.35})`;
+    g.beginPath();
+    g.arc(cx + Math.sin(i * 1.7) * w * 0.05 + t * w * 0.1, peakY - t * h * 0.32, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  // eruption glow
+  const glow = g.createRadialGradient(cx, peakY, 1, cx, peakY, w * 0.32);
+  glow.addColorStop(0, "rgba(255,230,120,0.95)");
+  glow.addColorStop(0.35, "rgba(255,110,30,0.55)");
+  glow.addColorStop(1, "rgba(255,60,20,0)");
+  g.fillStyle = glow;
+  g.fillRect(0, 0, w, h);
+  // the volcano
+  g.fillStyle = "#2a1c1a";
+  g.beginPath();
+  g.moveTo(cx - w * 0.62, baseY);
+  g.lineTo(cx - w * 0.07, peakY);
+  g.lineTo(cx + w * 0.07, peakY);
+  g.lineTo(cx + w * 0.62, baseY);
+  g.closePath();
+  g.fill();
+  g.fillStyle = "#3a2723";
+  g.beginPath();
+  g.moveTo(cx + w * 0.07, peakY);
+  g.lineTo(cx + w * 0.62, baseY);
+  g.lineTo(cx + w * 0.2, baseY);
+  g.closePath();
+  g.fill();
+  // glowing lava rivers down the slopes
+  g.lineCap = "round";
+  for (const [dx, bend, end] of [[-0.03, -0.12, -0.34], [0.02, 0.08, 0.06], [0.05, 0.16, 0.38]]) {
+    for (const [lw, col] of [[w * 0.035, "rgba(255,80,20,0.45)"], [w * 0.016, "#ff8a1f"], [w * 0.006, "#ffe27a"]]) {
+      g.strokeStyle = col;
+      g.lineWidth = lw;
+      g.beginPath();
+      g.moveTo(cx + dx * w, peakY + 2);
+      g.quadraticCurveTo(cx + bend * w, (peakY + baseY) / 2, cx + end * w, baseY);
+      g.stroke();
+    }
+  }
+  // lava spray: arcs of glowing blobs
+  for (let i = 0; i < 26; i++) {
+    const a = -Math.PI / 2 + (rand() - 0.5) * 2.2;
+    const d = (0.08 + rand() * 0.3) * w;
+    const x = cx + Math.cos(a) * d, y = peakY + Math.sin(a) * d * 0.8 + d * d / w * 0.6;
+    const r = 1 + rand() * w * 0.018;
+    g.fillStyle = rand() < 0.4 ? "#ffe27a" : "#ff6a1a";
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  }
+  // ground
+  g.fillStyle = "#1c1210";
+  g.fillRect(0, baseY, w, h - baseY);
+  g.fillStyle = "#ff6a1a";
+  g.fillRect(0, baseY, w, Math.max(1, h * 0.012));
+  // the crying noob, bottom left, looking up at it
+  const s = h * 0.075;        // one "stud" in pixels
+  const nx = w * 0.2, ny = baseY;
+  g.fillStyle = "#4caf50";   // legs
+  g.fillRect(nx - s, ny - s * 2.2, s * 0.95, s * 2.2);
+  g.fillRect(nx + s * 0.05, ny - s * 2.2, s * 0.95, s * 2.2);
+  g.fillStyle = "#1e6fd9";   // torso
+  g.fillRect(nx - s, ny - s * 4.4, s * 2, s * 2.2);
+  g.fillStyle = "#f5cd30";   // arms + head
+  g.fillRect(nx - s * 1.9, ny - s * 4.4, s * 0.85, s * 2.1);
+  g.fillRect(nx + s * 1.05, ny - s * 4.4, s * 0.85, s * 2.1);
+  g.fillRect(nx - s * 0.75, ny - s * 5.9, s * 1.5, s * 1.45);
+  g.fillStyle = "#111";      // sad face
+  g.fillRect(nx - s * 0.45, ny - s * 5.5, s * 0.22, s * 0.22);
+  g.fillRect(nx + s * 0.23, ny - s * 5.5, s * 0.22, s * 0.22);
+  g.lineWidth = Math.max(1, s * 0.12);
+  g.strokeStyle = "#111";
+  g.beginPath(); g.arc(nx, ny - s * 4.75, s * 0.32, Math.PI * 1.15, Math.PI * 1.85); g.stroke();
+  g.fillStyle = "#6fd0ff";   // tears
+  for (const sx of [-0.34, 0.34]) {
+    g.beginPath(); g.ellipse(nx + sx * s, ny - s * 5.05, s * 0.11, s * 0.24, 0, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.ellipse(nx + sx * s * 1.5, ny - s * 4.3, s * 0.09, s * 0.18, 0, 0, Math.PI * 2); g.fill();
+  }
+  // embers + vignette
+  for (let i = 0; i < 18; i++) {
+    g.fillStyle = `rgba(255,${120 + Math.floor(rand() * 100)},40,${0.5 + rand() * 0.5})`;
+    g.fillRect(rand() * w, rand() * h * 0.8, 1.2, 1.2);
+  }
+  const vig = g.createLinearGradient(0, h * 0.6, 0, h);
+  vig.addColorStop(0, "rgba(0,0,0,0)");
+  vig.addColorStop(1, "rgba(0,0,0,0.35)");
+  g.fillStyle = vig;
+  g.fillRect(0, 0, w, h);
 }

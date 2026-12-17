@@ -29,11 +29,112 @@ function speedName(raw) {
   return n;
 }
 
+// Built-in Place visits on the PRODUCTION relay (2026-12-17). relay.platyfy.com predates
+// /api/places/* (spec 14 §5.7.1) and cannot be redeployed, so there every Place's count
+// lives on ONE private published-games record per Place, named "oofvis:<slug>" and owned
+// by the shared platyfy data-store account that /platyfy-online.js already uses for the
+// site's leaderboards (its token is public by design: that file ships it to every
+// browser). Private means it is in nobody's Games list and nobody else can open it. The
+// count itself is the server's own unique-visit set for that record — the player's OWN
+// token is what POST /api/games/:id/visit records, so it is one account = one visit, a
+// guest is nobody, and no client can bump a number by hand (ARCHITECTURE §8 item 3).
+// Only the read (listing the store's private records) and the one-time creation of a
+// missing record use the store token. Anywhere else (a dev relay, tests) the real
+// /api/places routes are used and this is never touched.
+export const VISIT_RECORD_PREFIX = "oofvis:";
+const VISIT_STORE = Object.freeze({
+  base: "https://relay.platyfy.com",
+  id: "1d7249",
+  token: "e38904a80e48e8e4604a1da3db1003c258c1beb130bb149decf1bbef104393a5",
+});
+const VISIT_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+// Records that are platform storage, not games: never shown in any list (the avatar
+// cloud's "oofav:" record is the signed-in player's own private record, so the server
+// DOES list it to them).
+const STORAGE_NAME_RE = /^(oofav|oofvis):/;
+export function isStorageRecord(g) {
+  return !!(g && typeof g.name === "string" && STORAGE_NAME_RE.test(g.name));
+}
+
 export function createGames(deps = {}) {
-  const d = { account: null, onlineLibUrl: null, ...deps };
+  const d = { account: null, onlineLibUrl: null, visitStore: VISIT_STORE, ...deps };
 
   const account = () => d.account;
   const available = () => !!(account() && account().available());
+
+  // ---- the oofvis: store (production fallback; see VISIT_STORE above) --------------
+  let placesRoutesMissing = false; // the relay answered 404 to /api/places/visits
+  const visitIds = new Map();      // slug -> the record id visits are recorded on
+  const visitedThisSession = new Set(); // `${accountId}:${slug}` — one POST is enough
+  function storeActive() {
+    const st = d.visitStore;
+    if (!st || !st.base || !st.token || !st.id) return false;
+    const root = account() && account().base ? account().base() : null;
+    return !!root && root.replace(/\/+$/, "") === String(st.base).replace(/\/+$/, "");
+  }
+  // -> { slug: [{ id, visits, published }] oldest first } ; throws when unreachable
+  async function storeRecords() {
+    const st = d.visitStore;
+    const q = `/api/games?limit=100&q=${encodeURIComponent(VISIT_RECORD_PREFIX)}&token=${encodeURIComponent(st.token)}`;
+    const out = await account().call(q, undefined, "GET");
+    const by = {};
+    for (const g of (out && Array.isArray(out.games) ? out.games : [])) {
+      if (!g || g.authorId !== st.id || g.visibility !== "private" || typeof g.name !== "string") continue;
+      if (!g.name.startsWith(VISIT_RECORD_PREFIX)) continue;
+      const slug = g.name.slice(VISIT_RECORD_PREFIX.length);
+      if (!VISIT_SLUG_RE.test(slug) || !Number.isInteger(g.visits) || g.visits < 0) continue;
+      (by[slug] = by[slug] || []).push({ id: String(g.id), visits: g.visits, published: Number(g.published) || 0 });
+    }
+    for (const slug of Object.keys(by)) {
+      by[slug].sort((a, b) => a.published - b.published || (a.id < b.id ? -1 : 1));
+      visitIds.set(slug, by[slug][0].id);
+    }
+    return by;
+  }
+  async function storeVisits(keys) {
+    const by = await storeRecords();
+    const out = {};
+    // The OLDEST record of a slug is the one every client visits; a racing duplicate is
+    // deleted by whoever made it, so its few visits are not double-counted here.
+    for (const slug of Object.keys(by)) out[slug] = by[slug][0].visits;
+    // A Place with no record yet has had no signed-in visitor since counting began: that
+    // is a true 0, not a missing number.
+    for (const k of Array.isArray(keys) ? keys : []) {
+      if (typeof k === "string" && VISIT_SLUG_RE.test(k) && !Object.hasOwn(out, k)) out[k] = 0;
+    }
+    return out;
+  }
+  async function storeRecordId(slug) {
+    if (visitIds.has(slug)) return visitIds.get(slug);
+    const st = d.visitStore;
+    let by = await storeRecords();
+    if (by[slug]) return by[slug][0].id;
+    const made = await account().call("/api/games", {
+      token: st.token, name: VISIT_RECORD_PREFIX + slug,
+      code: JSON.stringify({ v: 1, oofvis: slug }), visibility: "private",
+    });
+    const mine = made && made.id ? String(made.id) : null;
+    by = await storeRecords();
+    const winner = by[slug] && by[slug][0] ? by[slug][0].id : mine;
+    if (mine && winner !== mine) {
+      // Somebody created the same slug a moment earlier: theirs (the oldest) wins.
+      try { await account().call(`/api/games/${encodeURIComponent(mine)}`, { token: st.token }, "DELETE"); } catch { /* harmless */ }
+    }
+    if (winner) visitIds.set(slug, winner);
+    return winner;
+  }
+  async function storeVisit(slug) {
+    const acc = account();
+    if (!acc.signedIn()) return { visits: null, counted: false }; // a guest is nobody (§5.7)
+    const key = `${acc.id()}:${slug}`;
+    if (visitedThisSession.has(key)) return { visits: null, counted: true };
+    const id = await storeRecordId(slug);
+    if (!id) return null;
+    const out = await acc.call(`/api/games/${encodeURIComponent(id)}/visit`, { token: acc.token() });
+    if (!out || !Number.isFinite(out.visits)) return null;
+    if (out.counted) visitedThisSession.add(key);
+    return { visits: out.visits, counted: !!out.counted };
+  }
 
   let speedLib = null;
   function speedOnline() {
@@ -78,7 +179,11 @@ export function createGames(deps = {}) {
       if (acc && acc.signedIn()) params.set("token", acc.token());
       const qs = params.toString();
       const out = await call(`/api/games${qs ? "?" + qs : ""}`, undefined, "GET");
-      return { games: out.games || [], total: out.total || 0 };
+      // The server lists a signed-in player's own private records to them, which
+      // includes platform storage (the avatar cloud's "oofav:<name>"): never a game.
+      const all = Array.isArray(out.games) ? out.games : [];
+      const games = all.filter((g) => !isStorageRecord(g));
+      return { games, total: Math.max(0, (out.total || 0) - (all.length - games.length)) };
     },
 
     async get(id) {
@@ -200,12 +305,23 @@ export function createGames(deps = {}) {
     // number available" and falls back to an honest fixed order — it must never fill
     // the gap with a made-up count.
     //
-    // placeVisits() -> { slug: uniqueVisits } | null
-    async placeVisits() {
+    // placeVisits(keys?) -> { slug: uniqueVisits } | null. `keys` (optional) are the
+    // slugs the caller shows: on the production store a slug nobody has visited yet has
+    // no record, and is reported as the true 0 it is. On a server with /api/places the
+    // server's own allow-list decides, as before.
+    async placeVisits(keys) {
       if (!available()) return null;
+      if (!placesRoutesMissing || !storeActive()) {
+        try {
+          const out = await call("/api/places/visits", undefined, "GET");
+          return countMap(out && out.visits);
+        } catch (err) {
+          if (err && err.status === 404) placesRoutesMissing = true;
+          if (!storeActive()) return null;
+        }
+      }
       try {
-        const out = await call("/api/places/visits", undefined, "GET");
-        return countMap(out && out.visits);
+        return countMap(await storeVisits(keys));
       } catch {
         return null;
       }
@@ -213,15 +329,27 @@ export function createGames(deps = {}) {
 
     // visitPlace(slug) -> { visits, counted } | null. Recorded once per account per
     // Place, server-side; a guest comes back `counted: false`, which is not an error.
+    // Any slug works — nothing here is a fixed list (a new Place such as "doom" is
+    // counted from its first signed-in visitor on).
     async visitPlace(slug) {
-      if (!available() || typeof slug !== "string" || !slug) return null;
+      if (!available() || typeof slug !== "string" || !VISIT_SLUG_RE.test(slug)) return null;
       const acc = account();
+      if (!placesRoutesMissing || !storeActive()) {
+        try {
+          const out = await call(`/api/places/${encodeURIComponent(slug)}/visit`, {
+            token: acc && acc.signedIn() ? acc.token() : null,
+          });
+          if (!out || !Number.isFinite(out.visits)) return null;
+          return { visits: out.visits, counted: !!out.counted };
+        } catch (err) {
+          // "No such endpoint" (a relay older than /api/places) — or a slug a newer
+          // relay's allow-list does not know yet; either way the store can count it.
+          if (!storeActive()) return null;
+          if (err && err.status === 404 && /endpoint/i.test(String(err.message || ""))) placesRoutesMissing = true;
+        }
+      }
       try {
-        const out = await call(`/api/places/${encodeURIComponent(slug)}/visit`, {
-          token: acc && acc.signedIn() ? acc.token() : null,
-        });
-        if (!out || !Number.isFinite(out.visits)) return null;
-        return { visits: out.visits, counted: !!out.counted };
+        return await storeVisit(slug);
       } catch {
         return null;
       }

@@ -5,6 +5,8 @@
 // It is plain, scrollable HTML over the (idle) stage, top to bottom:
 //   1. a slim header — the wordmark, your name and the platform doors the Hub used to
 //      hold as buildings (Catalog, Badges, the published-games browser, Settings, sign-in)
+//   1b. 🔥 MOST VISITED (2026-12-17) — one big card for the game with the most TRUE
+//      unique visits, with its PLAY button; absent until real counts have arrived
 //   2. ★ FAVORITES — the games you starred, at the very top
 //   3. 🤝 FRIENDS — who is online and where; tap one for Join
 //   4. 🎮 ALL GAMES — every game on OofWorld, MOST popular first by TRUE unique visits
@@ -130,6 +132,26 @@ function injectStyle() {
   border:1px solid var(--oof-stroke);background:#0c0e14}
 .oof-front-fallback{display:flex;align-items:center;gap:16px;padding:16px;flex-wrap:wrap;
   border-radius:var(--oof-radius-lg);border:1px solid var(--oof-stroke);background:var(--oof-surface)}
+.oof-top{position:relative;display:flex;gap:16px;align-items:center;margin-top:18px;padding:14px;
+  border-radius:20px;overflow:hidden;border:2px solid #ffb52e;
+  background:linear-gradient(120deg,#3a1d06 0%,#5a2a0a 40%,#2a1640 100%);
+  box-shadow:0 0 0 1px rgba(255,181,46,.25),0 10px 30px rgba(255,140,0,.25)}
+.oof-top[hidden]{display:none}
+.oof-top-thumb{flex:none;border-radius:14px;overflow:hidden;width:200px;height:140px;background:var(--oof-surface2);
+  box-shadow:0 4px 14px rgba(0,0,0,.4)}
+.oof-top-mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.oof-top-kicker{font-size:12px;font-weight:900;letter-spacing:2px;color:#ffcf5a;text-transform:uppercase}
+.oof-top-name{font-size:28px;font-weight:var(--oof-weight-display);line-height:1.1;overflow:hidden;text-overflow:ellipsis}
+.oof-top-visits{font-size:17px;font-weight:800;color:#fff}
+.oof-top-by{font-size:12px;color:#e8d6c0}
+.oof-top .oof-play{align-self:flex-start;min-width:140px;height:48px;font-size:18px;
+  background:linear-gradient(180deg,#3fd46b,#1f9b45);box-shadow:0 3px 0 #136b2e}
+@media (max-width:520px){
+  .oof-top{flex-direction:column;align-items:stretch;text-align:left}
+  .oof-top-thumb{width:100%;height:150px}
+  .oof-top-name{font-size:22px}
+  .oof-top .oof-play{align-self:stretch}
+}
 .oof-front-foot{margin-top:28px;text-align:center;font-size:12px;color:var(--oof-text-dim)}
 @media (max-width:520px){
   .oof-gcard{padding:8px;gap:10px}
@@ -207,6 +229,16 @@ export function createFrontPage(deps = {}) {
     return { el: s, small };
   }
 
+  // 🔥 MOST VISITED — filled by renderTop() once true counts are in.
+  // A div, not a <section>: the four sections below are the page's fixed outline (spec 06
+  // §5.7) and this is a banner over them, not a fifth one.
+  const topBox = el("div", "oof-top");
+  topBox.setAttribute("role", "region");
+  topBox.id = "oof-front-top";
+  topBox.setAttribute("data-oof", "most-visited");
+  topBox.setAttribute("aria-label", "Most visited game");
+  topBox.hidden = true;
+
   const favSec = section("oof-front-favorites", "★ Favorites");
   const favList = el("div", "oof-front-list");
   favSec.el.appendChild(favList);
@@ -237,7 +269,7 @@ export function createFrontPage(deps = {}) {
   const foot = el("div", "oof-front-foot",
     "Everything here is real: every visit and player count comes from the server, and nobody is invented.");
 
-  inner.append(hero, favSec.el, friendSec.el, gamesSec.el, avatarSec.el, foot);
+  inner.append(hero, topBox, favSec.el, friendSec.el, gamesSec.el, avatarSec.el, foot);
   document.body.appendChild(root);
 
   // ---- state ----------------------------------------------------------------------
@@ -526,7 +558,50 @@ export function createFrontPage(deps = {}) {
     }
   }
 
+  // The ONE game with the most true unique visits, from the same counts ALL GAMES is
+  // ranked by. Only when built-in counts are known (otherwise built-ins and published
+  // games are not comparable), and only with at least one visit — "most visited" of
+  // nothing is not a thing to put a banner on.
+  function topEntry() {
+    if (!pop.placeVisits) return null;
+    let best = null;
+    for (const e of allEntries()) {
+      if (!Number.isFinite(e.visits) || e.visits <= 0) continue;
+      if (!best || e.visits > best.visits || (e.visits === best.visits && e.order < best.order)) best = e;
+    }
+    return best;
+  }
+
+  function renderTop() {
+    const e = topEntry();
+    topBox.replaceChildren();
+    if (!e) { topBox.hidden = true; topBox.removeAttribute("data-key"); return; }
+    topBox.hidden = false;
+    topBox.setAttribute("data-key", e.key);
+    const thumb = el("div", "oof-top-thumb");
+    const narrow = typeof window !== "undefined" && window.innerWidth <= 520;
+    const canvas = gameThumb({ key: e.key, icon: e.icon, color: e.color, width: narrow ? 320 : 200, height: narrow ? 150 : 140 });
+    canvas.className = "oof-thumb";
+    canvas.setAttribute("style", "width:100%;height:100%;display:block");
+    thumb.appendChild(canvas);
+    const mid = el("div", "oof-top-mid");
+    mid.appendChild(el("div", "oof-top-kicker", "🔥 Most visited on OofWorld"));
+    mid.appendChild(el("div", "oof-top-name", `${e.icon || ""} ${e.name}`.trim()));
+    const v = el("div", "oof-top-visits", "👣 " + plural(e.visits, "visit", "visits"));
+    v.setAttribute("data-oof", "top-visits");
+    mid.appendChild(v);
+    mid.appendChild(el("div", "oof-top-by", `by ${e.author}` + (e.live > 0 ? ` · 🟢 ${e.live.toLocaleString("en-US")} playing now` : "")));
+    const play = el("button", "oof-play", e.kind === "external" ? "OPEN" : "▶ PLAY");
+    play.type = "button";
+    play.setAttribute("aria-label", "Play " + e.name);
+    play.setAttribute("data-oof", "top-play");
+    play.addEventListener("click", (ev) => { ev.stopPropagation(); openEntry(e); });
+    mid.appendChild(play);
+    topBox.append(thumb, mid);
+  }
+
   function renderGames() {
+    renderTop();
     gamesNote.textContent = popularityNote();
     const entries = ranked(allEntries()).filter(matches);
     gamesSec.small.textContent = String(entries.length);
@@ -683,7 +758,9 @@ export function createFrontPage(deps = {}) {
     }
     const want = (fn) => (typeof fn === "function" ? withTimeout(Promise.resolve().then(fn), FETCH_TIMEOUT_MS) : Promise.reject(new Error("unsupported")));
     const [visits, rooms, list] = await Promise.allSettled([
-      want(typeof games.placeVisits === "function" ? () => games.placeVisits() : null),
+      want(typeof games.placeVisits === "function"
+        ? () => games.placeVisits([...builtInRows().map((p) => p.slug), ...externalRows().map((x) => x.key)])
+        : null),
       want(typeof games.rooms === "function" ? () => games.rooms() : null),
       want(() => games.list("", "visits")),
     ]);
@@ -861,6 +938,7 @@ export function createFrontPage(deps = {}) {
       popularity: pop.status,
       note: gamesNote.textContent,
       order: ranked(allEntries()).map((e) => e.key),
+      top: (() => { const e = topEntry(); return e ? { key: e.key, visits: e.visits } : null; })(),
       favorites: favorites().map((f) => f.key),
       friends: fr.status,
       editor: editorHandle ? (editorHandle.fallback ? "fallback" : "inline") : "none",
