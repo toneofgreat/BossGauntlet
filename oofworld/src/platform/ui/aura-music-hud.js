@@ -1,6 +1,6 @@
 // src/platform/ui/aura-music-hud.js — the small HUD toggle for the Insane Levitation's
 // music (spec 05 §5.15). Shown only while YOU wear the aura; each tap steps the saved
-// choice Amazing Pop -> Swamp Rock -> No music -> ... through avatar.setAuraMusic, so the
+// choice Amazing Pop -> Summit Chill -> No music -> ... through avatar.setAuraMusic, so the
 // wardrobe picker and this pill are the same setting. Touch-sized, under the Studio corner.
 
 import { MUSIC_CHOICES } from "../services/aura-music.js";

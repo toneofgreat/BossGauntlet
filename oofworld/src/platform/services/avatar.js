@@ -37,7 +37,7 @@ function emptyEquipped() {
 const BUY_REASON_PREFIX = "catalog:";     // spec 07 §5.5's source token for purchases
 // §5.14: what the Insane Levitation aura plays while YOU wear it. Never sent to the room
 // (it is not on `equipped`), because only the wearer ever hears it.
-export const AURA_MUSIC_IDS = Object.freeze(["pop", "swamp", "none"]);
+export const AURA_MUSIC_IDS = Object.freeze(["pop", "chill", "none"]);
 export const AURA_MUSIC_DEFAULT = "pop";
 
 // ---- module state (private) --------------------------------------------------------
@@ -152,6 +152,7 @@ function sanitize(raw) {
   // §5.14 (2026-12-17): the Insane Levitation's music pick. Optional and additive like
   // hair, so the schema stays 1; anything unknown is simply not kept (= the default).
   if (AURA_MUSIC_IDS.includes(raw.auraMusic)) out.auraMusic = raw.auraMusic;
+  else if (raw.auraMusic === "swamp") out.auraMusic = "chill";   // Swamp Rock was retired 2026-12-18
   return out;
 }
 
@@ -428,7 +429,7 @@ export function getAuraMusic() {
   return state && AURA_MUSIC_IDS.includes(state.auraMusic) ? state.auraMusic : AURA_MUSIC_DEFAULT;
 }
 
-// setAuraMusic("pop" | "swamp" | "none") — saved with the avatar; onChange fires so the
+// setAuraMusic("pop" | "chill" | "none") — saved with the avatar; onChange fires so the
 // music controller and any open editor follow at once.
 export function setAuraMusic(id) {
   requireInit();

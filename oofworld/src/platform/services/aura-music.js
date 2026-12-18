@@ -1,21 +1,16 @@
 // src/platform/services/aura-music.js — the Insane Levitation aura's music (Oof's Mountains
 // of Doom, Level 6 reward; spec 05 §5.15). While YOU wear the aura, the song you picked
-// plays: "Amazing Pop" (original synth-pop), "Swamp Rock" (an original rock instrumental
-// with a gruff ogre chanting "What are you doing in my swamp?!", chopped into the beat), or
-// nothing.
+// plays: "Amazing Pop" (original synth-pop), "Summit Chill" (a long, slow lo-fi piece that
+// wanders through five keys for about 13 1/2 minutes before it comes round again), or nothing.
 //
 // Everything is generated here: no audio file, nothing downloaded, no sample of anything.
-// The melodies, riffs and drum parts below were written for this file. The voice is the
-// browser's own SpeechSynthesis (pitched right down) doubled by a small formant synth — a
-// sawtooth "throat" through three vowel filters and a growl — which also stands in alone
-// whenever speech is missing or has no voices. Feature-detected: no speech, no error.
+// The melodies, chords and drum parts below were written (or, for Summit Chill, composed by
+// a seeded random walk) for this file.
 //
 // Routing: every voice goes song bus -> compressor -> the ENGINE's music bus
 // (audio.getBus().music), so the player's music volume, master volume and mute apply as
-// they do to Place music. SpeechSynthesis cannot be routed through WebAudio, so its volume
-// is set from those same settings on every line, and nothing is said while muted or while
-// the tab is hidden. Only the local player's own aura ever plays: the controller reads the
-// LOCAL avatar state; a remote wearer's aura is lights only.
+// they do to Place music. Only the local player's own aura ever plays: the controller reads
+// the LOCAL avatar state; a remote wearer's aura is lights only.
 //
 // scoreBar(mode, bar) is pure (no WebAudio) so tools/doomitems.test.mjs can check the songs.
 
@@ -24,11 +19,11 @@ import { setBeatSource } from "./avatar/beat.js";
 export const AURA_ITEM_ID = "aura_insane_levitate";
 export const SONGS = Object.freeze({
   pop: Object.freeze({ id: "pop", title: "Amazing Pop", bpm: 124, bars: 32 }),
-  swamp: Object.freeze({ id: "swamp", title: "Swamp Rock", bpm: 150, bars: 16 }),
+  chill: Object.freeze({ id: "chill", title: "Summit Chill", bpm: 76, bars: 256 }),
 });
 export const MUSIC_CHOICES = Object.freeze([
   { id: "pop", label: "Amazing Pop", icon: "🎤" },
-  { id: "swamp", label: "Swamp Rock", icon: "🎸" },
+  { id: "chill", label: "Summit Chill", icon: "☁️" },
   { id: "none", label: "No music", icon: "🔇" },
 ]);
 
@@ -139,98 +134,233 @@ function popBar(bar) {
   return ev;
 }
 
-// ---- Swamp Rock: 150 BPM, E minor, drop-D riffs, a 16-bar form -----------------------
-// riff bars: [step16, root midi, len16, palm-muted?]
-const SWAMP_RIFF = [
-  [[0, 40, 2, 1], [2, 40, 2, 1], [4, 43, 2, 0], [6, 40, 2, 1], [8, 45, 2, 0], [10, 40, 2, 1], [12, 46, 1, 0], [13, 45, 3, 0]],
-  [[0, 40, 2, 1], [2, 40, 2, 1], [4, 38, 2, 0], [6, 40, 2, 1], [8, 43, 3, 0], [11, 42, 1, 0], [12, 43, 4, 0]],
-];
-const SWAMP_CHORUS = [40, 48, 50, 47];   // E5 C5 D5 B5 power chords, one per bar
-// The chant: syllables { s: text, v: vowel, pre/post consonant, b: beat, len: beats }.
-const FULL_LINE = "What are you doing in my swamp?!";
-const LINE_SYL = [
-  { s: "what", pre: "w", v: "a", post: "t", b: 0, len: 0.5 },
-  { s: "are", v: "o", post: "r", b: 0.75, len: 0.25 },
-  { s: "you", pre: "y", v: "u", b: 1, len: 0.5 },
-  { s: "do", pre: "d", v: "u", b: 1.5, len: 0.5 },
-  { s: "ing", v: "i", post: "n", b: 2, len: 0.5 },
-  { s: "in", v: "ih", post: "n", b: 2.5, len: 0.5 },
-  { s: "my", pre: "m", v: "ai", b: 3, len: 0.5 },
-  { s: "swamp", pre: "s", v: "a", post: "m", b: 3.5, len: 2.2, accent: true },
-];
-const CHOPS = {
-  swamp: { text: "Swamp!", syl: [{ s: "swamp", pre: "s", v: "a", post: "m", b: 0, len: 0.45, accent: true }] },
-  myswamp: { text: "My swamp!", syl: [{ s: "my", pre: "m", v: "ai", b: 0, len: 0.4 }, { s: "swamp", pre: "s", v: "a", post: "m", b: 0.5, len: 0.8, accent: true }] },
-  whatareyou: { text: "What are you", syl: [{ s: "what", pre: "w", v: "a", post: "t", b: 0, len: 0.3 }, { s: "are", v: "o", b: 0.33, len: 0.25 }, { s: "you", pre: "y", v: "u", b: 0.66, len: 0.3 }] },
-  doing: { text: "DOING", syl: [{ s: "do", pre: "d", v: "u", b: 0, len: 0.45, accent: true }, { s: "ing", v: "i", post: "n", b: 0.5, len: 0.45 }] },
-  inmyswamp: { text: "in my SWAMP!", syl: [{ s: "in", v: "ih", post: "n", b: 0, len: 0.3 }, { s: "my", pre: "m", v: "ai", b: 0.33, len: 0.3 }, { s: "swamp", pre: "s", v: "a", post: "m", b: 0.66, len: 1, accent: true }] },
-  what: { text: "What?!", syl: [{ s: "what", pre: "w", v: "a", post: "t", b: 0, len: 0.4, accent: true }] },
-};
-export const SWAMP_LINE = FULL_LINE;
+// ---- Summit Chill: 76 BPM, a 256-bar (about 13 1/2 minute) form that never loops early ----
+// Sixteen 16-bar sections walk through five keys (D, G, C, F, A, then home to D), each with
+// its own progression, feel and lead voice. The notes inside a section are composed by a
+// seeded random walk (the same seed always writes the same song, so scoreBar stays pure):
+// the melody steps through the scale and lands on chord tones on the strong beats, every
+// second phrase answers the one before it with the same rhythm and new notes, and the bass,
+// keys and drums each vary bar by bar. Nothing repeats note for note before the song ends.
 
-function swampBar(bar) {
-  const ev = [];
-  const sec = Math.floor((bar % 16) / 4); // 0 intro, 1 verse, 2 chorus, 3 breakdown
-  const inSec = bar % 4;
-  const push = (b, i, o) => ev.push(Object.assign({ b, i }, o || {}));
-  const vox = (b, key) => {
-    if (key === "line") push(b, "vox", { text: FULL_LINE, syl: LINE_SYL, rate: 1.0 });
-    else push(b, "vox", { text: CHOPS[key].text, syl: CHOPS[key].syl, rate: 1.15 });
+const CHILL_BARS = 256;
+const MAJOR = [0, 2, 4, 5, 7, 9, 11];
+
+// mulberry32: a tiny seeded PRNG, so every bar is the same every time it is scored.
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
 
-  // guitars + bass
-  if (sec === 2) {
-    const root = SWAMP_CHORUS[inSec];
-    push(0, "gtr", { m: root, len: 2.4, v: 1 });
-    push(2.5, "gtr", { m: root, len: 0.45, v: 0.8, mute: true });
-    push(3, "gtr", { m: root, len: 1, v: 0.95 });
-    for (let e = 0; e < 8; e++) push(e / 2, "rbass", { m: root - 12 + (root < 44 ? 12 : 0), len: 0.45, v: 0.9 });
-  } else if (sec === 3) {
-    for (let s = 0; s < 16; s++) {
-      const acc = s === 0 || s === 3 || s === 6 || s === 10 || s === 12;
-      if (inSec === 3 && s >= 12) break;
-      push(s / 4, "gtr", { m: acc && s === 10 ? 46 : 40, len: acc ? 0.3 : 0.18, v: acc ? 1 : 0.7, mute: !acc });
-      if (s % 2 === 0) push(s / 4, "rbass", { m: 28, len: 0.22, v: 0.9 });
-    }
-  } else {
-    const riff = SWAMP_RIFF[inSec % 2];
-    for (const [s, m, l, mute] of riff) {
-      push(s / 4, "gtr", { m, len: l / 4 * 0.95, v: mute ? 0.75 : 1, mute: !!mute });
-      if (!(sec === 0 && inSec < 2)) push(s / 4, "rbass", { m: m - 12, len: l / 4 * 0.9, v: 0.85 });
-    }
-  }
+// Progressions as scale degrees (0 = I). Every chord is a diatonic 7th (maj7, m7, dom7).
+const CHILL_PROGS = [
+  [0, 2, 3, 4],   // Imaj7  iii7  IVmaj7 V7
+  [1, 4, 0, 5],   // ii7    V7    Imaj7  vi7
+  [3, 2, 1, 0],   // IVmaj7 iii7  ii7    Imaj7
+  [5, 3, 0, 4],   // vi7    IVmaj7 Imaj7 V7
+  [3, 4, 2, 5],   // IVmaj7 V7    iii7   vi7
+  [5, 1, 4, 0],   // vi7    ii7   V7     Imaj7
+  [0, 5, 3, 1],   // Imaj7  vi7   IVmaj7 ii7
+  [1, 2, 3, 4],   // ii7    iii7  IVmaj7 V7
+];
 
-  // drums
-  const drums = !(sec === 0 && inSec < 2);
-  if (drums) {
-    if (sec === 3) {
-      for (let s = 0; s < 16; s++) push(s / 4, "kick", { v: s % 2 ? 0.7 : 1, rock: true });
-      push(1, "snare", { v: 1, rock: true }); push(3, "snare", { v: 1, rock: true });
-      for (let q = 0; q < 4; q++) push(q, "hat", { v: 0.4, open: true });
-      if (inSec === 3) for (let s = 12; s < 16; s++) push(s / 4, "tom", { m: 50 - (s - 12) * 4, v: 0.9 });
+// The plan. key: tonic pitch class; prog/prog2: progression for bars 0-7 / 8-15; per: bars
+// per chord; parts: pad, ep (electric-piano comping), bass, drums (pattern 1-3, 0 none),
+// arp, lead ("bell" | "flute" | "pluck" | "keys"), sparse (fewer melody notes).
+const CHILL_PLAN = [
+  { key: 2, prog: 0, prog2: 0, per: 2, pad: 1, ep: 1, drums: 0, lead: null },               // first light
+  { key: 2, prog: 0, prog2: 6, per: 2, pad: 1, ep: 1, bass: 1, drums: 0, lead: "bell", sparse: 1 },
+  { key: 2, prog: 1, prog2: 5, per: 2, ep: 1, bass: 1, drums: 1, lead: "flute" },
+  { key: 2, prog: 1, prog2: 3, per: 1, ep: 1, bass: 1, drums: 2, lead: "keys", arp: 1 },
+  { key: 7, prog: 2, prog2: 7, per: 2, pad: 1, bass: 1, drums: 3, lead: "pluck" },           // up to G
+  { key: 7, prog: 3, prog2: 4, per: 2, ep: 1, bass: 1, drums: 1, lead: "bell", arp: 1 },
+  { key: 7, prog: 4, prog2: 2, per: 2, pad: 1, drums: 0, lead: "bell", sparse: 1 },          // a breath
+  { key: 0, prog: 5, prog2: 1, per: 2, pad: 1, ep: 1, bass: 1, drums: 0, lead: "flute" },     // down to C
+  { key: 0, prog: 6, prog2: 7, per: 1, ep: 1, bass: 1, drums: 2, lead: "pluck", arp: 1 },
+  { key: 0, prog: 3, prog2: 0, per: 2, ep: 1, bass: 1, drums: 3, lead: "flute" },
+  { key: 5, prog: 2, prog2: 5, per: 2, pad: 1, ep: 1, drums: 0, lead: "keys", sparse: 1 },    // F, quiet
+  { key: 5, prog: 7, prog2: 1, per: 2, ep: 1, bass: 1, drums: 1, lead: "bell" },
+  { key: 5, prog: 4, prog2: 6, per: 1, pad: 1, bass: 1, drums: 2, lead: "flute", arp: 1 },
+  { key: 9, prog: 0, prog2: 3, per: 2, ep: 1, bass: 1, drums: 3, lead: "pluck" },            // lift to A
+  { key: 2, prog: 5, prog2: 2, per: 2, pad: 1, ep: 1, bass: 1, drums: 1, lead: "flute" },     // home to D
+  { key: 2, prog: 6, prog2: 0, per: 2, pad: 1, ep: 1, bass: 1, drums: 0, lead: "bell", sparse: 1, outro: 1 },
+];
+
+// midi of scale degree `deg` (any integer) in `key`, counted up from C4 (60)
+const degMidi = (key, deg) => 60 + key + MAJOR[((deg % 7) + 7) % 7] + 12 * Math.floor(deg / 7);
+// the scale degree in `key` nearest to midi m (for walking the melody from a note)
+function midiDeg(key, m) {
+  let best = 0, bd = 1e9;
+  for (let d = -14; d <= 21; d++) { const x = Math.abs(degMidi(key, d) - m); if (x < bd) { bd = x; best = d; } }
+  return best;
+}
+
+function chillChord(key, deg) {
+  const tones = [0, 2, 4, 6].map((k) => degMidi(key, deg + k));
+  // close voicing in a mellow window, the 9th added on top of the maj7 and m7 chords
+  const notes = [];
+  for (const n of tones) { let m = n; while (m < 55) m += 12; while (m > 69) m -= 12; if (!notes.includes(m)) notes.push(m); }
+  if (deg !== 4) { let n9 = degMidi(key, deg + 8); while (n9 < 67) n9 += 12; while (n9 > 77) n9 -= 12; if (!notes.includes(n9)) notes.push(n9); }
+  notes.sort((x, y) => x - y);
+  let bass = degMidi(key, deg); while (bass >= 48) bass -= 12; while (bass < 36) bass += 12;
+  return { deg, bass, notes, pcs: tones.map((m) => ((m % 12) + 12) % 12) };
+}
+
+function chillChordAt(bar) {
+  const sec = Math.floor(bar / 16), inSec = bar % 16, P = CHILL_PLAN[sec];
+  const prog = CHILL_PROGS[inSec < 8 ? P.prog : P.prog2];
+  const idx = Math.floor((inSec % 8) / P.per) % 4;
+  return chillChord(P.key, prog[idx]);
+}
+
+// swing the off-eighths a touch, the lazy lo-fi feel
+const swing = (b) => (Math.abs((b % 1) - 0.5) < 1e-6 ? b + 0.07 : b);
+
+// One 4-bar melody phrase -> [[bar 0 notes], [bar 1], [bar 2], [bar 3]], notes as
+// { b, m, len }. Rhythm comes from the "call" seed (shared by a phrase and its answer);
+// the notes come from the phrase's own seed.
+function chillPhrase(sec, phrase) {
+  const P = CHILL_PLAN[sec];
+  const rhythmRng = seeded(9001 + sec * 7919 + Math.floor(phrase / 2) * 104729);
+  const noteRng = seeded(17 + sec * 6151 + phrase * 3571);
+  const lo = P.lead === "pluck" || P.lead === "keys" ? 0 : 4;   // lowest scale degree (C4 + key = 0)
+  const hi = lo + 8;
+  const out = [[], [], [], []];
+  let deg = lo + 2 + Math.floor(noteRng() * 4);
+  for (let k = 0; k < 4; k++) {
+    const bar = sec * 16 + phrase * 4 + k;
+    const ch = chillChordAt(bar);
+    // rhythm on an eighth grid; the 4th bar of a phrase breathes (one long note, then rest)
+    const onsets = [];
+    if (k === 3) {
+      onsets.push(rhythmRng() < 0.5 ? 0 : 1);
+      if (rhythmRng() < 0.4) onsets.unshift(-1);   // a pickup lands on the last eighth of bar 3
     } else {
-      const kicks = sec === 2 ? [0, 0.75, 2, 2.5] : [0, 1.5, 2, 2.75];
-      for (const k of kicks) push(k, "kick", { v: 1, rock: true });
-      push(1, "snare", { v: 1, rock: true }); push(3, "snare", { v: 1, rock: true });
-      for (let e = 0; e < 8; e++) push(e / 2, "hat", { v: sec === 2 ? 0.45 : 0.32, open: sec === 2 && e % 2 === 1 });
-      if (sec === 1 && inSec === 3) { push(3.5, "tom", { m: 48, v: 0.8 }); push(3.75, "tom", { m: 43, v: 0.8 }); }
+      const dens = P.sparse ? 0.22 : 0.42;
+      for (let s = 0; s < 8; s++) {
+        const strong = s === 0 || s === 4 ? 0.35 : s % 2 ? -0.08 : 0.12;
+        if (rhythmRng() < dens + strong) onsets.push(s);
+      }
+      if (!onsets.length) onsets.push(Math.floor(rhythmRng() * 3) * 2);
     }
-    if (inSec === 0 || sec === 2 || (sec === 0 && inSec === 2)) push(0, "crash", { v: 0.85 });
+    const realOnsets = onsets.filter((s) => s >= 0);
+    for (let n = 0; n < realOnsets.length; n++) {
+      const s = realOnsets[n];
+      // walk: mostly steps, sometimes a skip, now and then a leap back toward the middle
+      const r = noteRng();
+      let step = r < 0.34 ? -1 : r < 0.68 ? 1 : r < 0.8 ? -2 : r < 0.92 ? 2 : (deg > lo + 4 ? -4 : 4);
+      deg += step;
+      if (deg < lo) deg = lo + (lo - deg);
+      if (deg > hi) deg = hi - (deg - hi);
+      // strong beats land on a chord tone (the nearest one)
+      if (s === 0 || s === 4 || k === 3) {
+        let bestD = deg, bd = 99;
+        for (let d = deg - 2; d <= deg + 2; d++) {
+          const pc = ((degMidi(P.key, d) % 12) + 12) % 12;
+          if (ch.pcs.includes(pc) && Math.abs(d - deg) < bd) { bd = Math.abs(d - deg); bestD = d; }
+        }
+        deg = bestD;
+      }
+      const next = n + 1 < realOnsets.length ? realOnsets[n + 1] : 8;
+      const len = k === 3 ? Math.max(2, (8 - s) / 2) : Math.max(0.4, (next - s) / 2 * (noteRng() < 0.25 ? 0.6 : 0.95));
+      out[k].push({ b: s / 2, m: degMidi(P.key, deg), len });
+    }
+    if (onsets[0] === -1 && k === 3) {
+      // the pickup into the next phrase: a scale step above or below the first note to come
+      out[k].push({ b: 3.5, m: degMidi(P.key, deg + (noteRng() < 0.5 ? 1 : -1)), len: 0.45 });
+    }
+  }
+  return out;
+}
+
+function chillBar(bar) {
+  const ev = [];
+  bar = ((bar % CHILL_BARS) + CHILL_BARS) % CHILL_BARS;
+  const sec = Math.floor(bar / 16), inSec = bar % 16, P = CHILL_PLAN[sec];
+  const rng = seeded(424242 + bar * 2654435761);
+  const ch = chillChordAt(bar);
+  const chordStart = inSec % P.per === 0;
+  const push = (b, i, o) => ev.push(Object.assign({ b, i }, o || {}));
+  const outroTail = P.outro && inSec >= 12;
+  // a section fades its drums out over its last bar when the next one has none
+  const nextP = CHILL_PLAN[(sec + 1) % CHILL_PLAN.length];
+  const drums = P.drums && !(inSec === 15 && !nextP.drums && rng() < 0.6);
+
+  // pad: one long chord per chord change; the outro holds a last Imaj9
+  if (P.pad && chordStart && !outroTail) push(0, "warm", { notes: ch.notes, len: 4 * P.per, v: sec === 0 ? 0.6 + 0.4 * (inSec / 16) : 0.8 });
+  if (outroTail && inSec === 12) push(0, "warm", { notes: chillChord(P.key, 0).notes, len: 15.9, v: 0.9 });
+
+  // electric piano comping: a few different rhythms, chosen per bar
+  if (P.ep && !outroTail) {
+    const comp = [[[0, 1.6], [2.5, 1.2]], [[0, 3.6]], [[0.5, 1.2], [2, 0.9], [3.5, 0.45]], [[0, 1], [1.5, 0.9], [3, 0.9]], [[0, 2.4], [3.5, 0.45]]];
+    const pick = comp[Math.floor(rng() * (P.drums ? comp.length : 2))];
+    const roll = rng() < 0.5;
+    for (const [b, l] of pick) push(swing(b), "ep", { notes: ch.notes, len: l, v: 0.75 + rng() * 0.2, roll });
+  }
+  if (outroTail && inSec === 12) push(0, "ep", { notes: chillChord(P.key, 0).notes, len: 6, v: 0.7, roll: true });
+
+  // bass: roots with a passing note toward the next chord
+  if (P.bass && !outroTail) {
+    if (!P.drums) {
+      if (chordStart) push(0, "sub", { m: ch.bass, len: 4 * P.per - 0.2, v: 0.5 });
+    } else {
+      push(0, "sub", { m: ch.bass, len: 1.4, v: 0.9 });
+      const r = rng();
+      if (r < 0.4) push(swing(2.5), "sub", { m: ch.bass + 7, len: 0.8, v: 0.7 });
+      else if (r < 0.75) push(2, "sub", { m: ch.bass + 12, len: 0.4, v: 0.6 });
+      const nextCh = chillChordAt(bar + 1);
+      if (nextCh.bass !== ch.bass && rng() < 0.6) push(swing(3.5), "sub", { m: nextCh.bass + (nextCh.bass > ch.bass ? -1 : 1), len: 0.45, v: 0.65 });
+      else if (rng() < 0.5) push(3, "sub", { m: ch.bass, len: 0.8, v: 0.6 });
+    }
   }
 
-  // the ogre
-  if (sec === 0 && inSec === 2) vox(0, "line");
-  if (sec === 1) {
-    if (inSec === 0) vox(0, "line");
-    if (inSec === 2) { vox(0, "swamp"); vox(1, "swamp"); vox(2.5, "myswamp"); }
-    if (inSec === 3) { vox(0, "whatareyou"); vox(1.5, "whatareyou"); vox(3, "doing"); }
+  // drums: three lo-fi feels, with ghost notes and hat breaths that change every bar
+  if (drums && !outroTail) {
+    const kicks = P.drums === 1 ? [0, 2.5] : P.drums === 2 ? [0, 0.75, 2.25] : [0, 1.75];
+    const snares = P.drums === 3 ? [2] : [1, 3];
+    for (const k of kicks) push(swing(k), "lkick", { v: k === 0 ? 0.95 : 0.75 });
+    if (rng() < 0.3) push(swing(3.5), "lkick", { v: 0.5 });
+    for (const s of snares) push(s, "brush", { v: 0.85 + rng() * 0.15 });
+    if (rng() < 0.35) push(swing(P.drums === 3 ? 3.5 : 2.75), "brush", { v: 0.3 });
+    for (let e = 0; e < 8; e++) {
+      if (rng() < 0.12) continue;                          // a dropped hat breathes
+      push(swing(e / 2), "lhat", { v: e % 2 ? 0.55 + rng() * 0.2 : 0.8, open: e === 7 && rng() < 0.25 });
+    }
+    if (inSec === 15 && rng() < 0.7) { push(3, "brush", { v: 0.5 }); push(3.25, "brush", { v: 0.6 }); push(3.5, "brush", { v: 0.7 }); }
   }
-  if (sec === 2 && (inSec === 0 || inSec === 2)) vox(0, "line");
-  if (sec === 3) {
-    if (inSec === 0) for (let q = 0; q < 4; q++) vox(q, "swamp");
-    if (inSec === 1) { vox(0, "what"); vox(0.5, "what"); vox(1, "whatareyou"); vox(2.5, "doing"); }
-    if (inSec === 2) { vox(0, "inmyswamp"); vox(2, "inmyswamp"); }
-    if (inSec === 3) vox(0, "myswamp");
+  if (P.drums && inSec === 0) push(0, "swell", { v: 0.6 });
+
+  // arp: soft plucked chord tones an octave up, gaps chosen by the dice
+  if (P.arp && !outroTail) {
+    const tones = ch.notes.map((n) => n + 12);
+    const up = rng() < 0.5;
+    for (let e = 0; e < 8; e++) {
+      if (rng() < 0.25) continue;
+      const i = up ? e % tones.length : (tones.length - 1 - (e % tones.length));
+      push(swing(e / 2), "pluck", { m: tones[i], len: 0.45, v: 0.35 + rng() * 0.15, soft: true });
+    }
+  }
+
+  // melody
+  if (P.lead && !outroTail) {
+    const ph = chillPhrase(sec, Math.floor(inSec / 4));
+    const inst = P.lead === "keys" ? "ep" : P.lead;
+    for (const n of ph[inSec % 4]) {
+      if (inst === "ep") push(swing(n.b), "ep", { notes: [n.m + 12], len: n.len, v: 0.9, lead: true });
+      else push(swing(n.b), inst, { m: n.m, len: n.len, v: 0.85 });
+    }
+  }
+  // the outro's last notes: a slow falling bell line over the held chord
+  if (outroTail) {
+    const tonic = degMidi(P.key, 7);
+    const line = { 12: [[0, 4], [2, 2]], 13: [[0, 1], [2, 0]], 14: [[0, -1]], 15: [] }[inSec] || [];
+    for (const [b, d] of line) push(b, "bell", { m: degMidi(P.key, d + 7), len: 3, v: 0.6 });
+    if (inSec === 14) push(2, "bell", { m: tonic, len: 6, v: 0.5 });
   }
   return ev;
 }
@@ -238,7 +368,7 @@ function swampBar(bar) {
 // scoreBar(mode, bar) -> events for bar `bar` (bars count from 0 and loop the form).
 export function scoreBar(mode, bar) {
   if (mode === "pop") return popBar(bar);
-  if (mode === "swamp") return swampBar(bar);
+  if (mode === "chill") return chillBar(bar);
   return [];
 }
 
@@ -246,21 +376,7 @@ export function scoreBar(mode, bar) {
 // The instrument rack — one per playing song; every method schedules at an absolute time.
 // =====================================================================================
 
-const VOWELS = {
-  a: [730, 1090, 2440], o: [570, 840, 2410], u: [300, 870, 2240], i: [270, 2290, 3010],
-  ih: [390, 1990, 2550], ai: [660, 1200, 2500], r: [490, 1350, 1690],
-};
-
-function distCurve(k, n = 1024) {
-  const c = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const x = (i * 2) / n - 1;
-    c[i] = ((1 + k) * x) / (1 + k * Math.abs(x));
-  }
-  return c;
-}
-
-function createRack(ctx, out) {
+function createRack(ctx, out, mode) {
   const nodes = [];
   const keep = (n) => { nodes.push(n); return n; };
   // one shared noise buffer
@@ -268,7 +384,7 @@ function createRack(ctx, out) {
   const nd = noise.getChannelData(0);
   for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
 
-  // buses: drums / bass / chords (pumped) / lead (with delay) / guitar (distorted) / vox
+  // buses: drums / bass / chords (pumped) / lead (with delay) (Amazing Pop)
   const mk = (gain) => { const g = keep(ctx.createGain()); g.gain.value = gain; g.connect(out); return g; };
   const drums = mk(0.9), bass = mk(0.7), leadBus = mk(0.5), arpBus = mk(0.22);
   const chordBus = keep(ctx.createGain()); chordBus.gain.value = 0.28;
@@ -280,20 +396,29 @@ function createRack(ctx, out) {
   const dlyLp = keep(ctx.createBiquadFilter()); dlyLp.type = "lowpass"; dlyLp.frequency.value = 3200;
   dly.connect(dlyLp); dlyLp.connect(fb); fb.connect(dly); dlyLp.connect(dlyOut); dlyOut.connect(out);
   leadBus.connect(dly); arpBus.connect(dly);
-  // the guitar amp: drive -> waveshaper -> cab filters
-  const gtrIn = keep(ctx.createGain()); gtrIn.gain.value = 1.6;
-  const gtrShape = keep(ctx.createWaveShaper()); gtrShape.curve = distCurve(60); gtrShape.oversample = "2x";
-  const gtrHp = keep(ctx.createBiquadFilter()); gtrHp.type = "highpass"; gtrHp.frequency.value = 90;
-  const gtrMid = keep(ctx.createBiquadFilter()); gtrMid.type = "peaking"; gtrMid.frequency.value = 900; gtrMid.gain.value = 4; gtrMid.Q.value = 0.8;
-  const gtrLp = keep(ctx.createBiquadFilter()); gtrLp.type = "lowpass"; gtrLp.frequency.value = 4200;
-  const gtrOut = keep(ctx.createGain()); gtrOut.gain.value = 0.16;
-  gtrIn.connect(gtrShape); gtrShape.connect(gtrHp); gtrHp.connect(gtrMid); gtrMid.connect(gtrLp); gtrLp.connect(gtrOut); gtrOut.connect(out);
-  // the ogre's throat: formants -> growl -> out
-  const voxIn = keep(ctx.createGain()); voxIn.gain.value = 1;
-  const voxShape = keep(ctx.createWaveShaper()); voxShape.curve = distCurve(8);
-  const voxLp = keep(ctx.createBiquadFilter()); voxLp.type = "lowpass"; voxLp.frequency.value = 3800;
-  const voxOut = keep(ctx.createGain()); voxOut.gain.value = 0.5;
-  voxIn.connect(voxShape); voxShape.connect(voxLp); voxLp.connect(voxOut); voxOut.connect(out);
+  // Summit Chill: a warm bus (low-passed like an old tape) with a soft generated room
+  let chillDry = null, verbIn = null;
+  if (mode === "chill") {
+    const warmLp = keep(ctx.createBiquadFilter()); warmLp.type = "lowpass"; warmLp.frequency.value = 5200; warmLp.Q.value = 0.4;
+    warmLp.connect(out);
+    chillDry = keep(ctx.createGain()); chillDry.gain.value = 0.8; chillDry.connect(warmLp);
+    const len = Math.floor(ctx.sampleRate * 2.6);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    }
+    const verb = keep(ctx.createConvolver()); verb.buffer = ir;
+    verbIn = keep(ctx.createGain()); verbIn.gain.value = 1;
+    const verbOut = keep(ctx.createGain()); verbOut.gain.value = 0.26;
+    verbIn.connect(verb); verb.connect(verbOut); verbOut.connect(warmLp);
+  }
+  // a note's own gain into the chill bus, with `send` of it into the room
+  function chillGain(send) {
+    const g = ctx.createGain(); g.connect(chillDry || out);
+    if (send && verbIn) { const sg = ctx.createGain(); sg.gain.value = send; g.connect(sg); sg.connect(verbIn); }
+    return g;
+  }
 
   function env(g, t, peak, a, hold, rel) {
     g.gain.setValueAtTime(0.0001, t);
@@ -420,58 +545,98 @@ function createRack(ctx, out) {
         vg.connect(o.detune);
       }
     },
-    gtr(t, e, spb) {
-      const len = e.len * spb;
-      const g = gainTo(gtrIn);
-      const end = env(g, t, 0.5 * e.v, 0.003, Math.max(0.01, len - (e.mute ? 0.04 : 0.1)), e.mute ? 0.04 : 0.15);
-      const lp = filt("lowpass", e.mute ? 700 : 2600, 0.7, g);
-      // open chords: root-fifth-octave, double-tracked; palm mutes: a single root-fifth
-      if (e.mute) for (const iv of [0, 7]) osc("sawtooth", mtof(e.m + iv), t, end, lp, 0);
-      else for (const iv of [0, 7, 12]) for (const d of [-6, 6]) osc("sawtooth", mtof(e.m + iv), t, end, lp, d);
+    // ---- Summit Chill's voices: all through a warm low-passed bus with a soft room ----
+    lkick(t, e) {
+      const g = chillGain(0);
+      const end = env(g, t, 0.75 * e.v, 0.003, 0.03, 0.32);
+      const o = osc("sine", 120, t, end, g);
+      o.frequency.exponentialRampToValueAtTime(46, t + 0.13);
     },
-    vox(t, e, spb, voxLevel) {
-      // the formant throat: a low sawtooth chanting on E2 with a pitch lift on accents
-      if (!(voxLevel > 0)) return;
-      const first = e.syl[0], last = e.syl[e.syl.length - 1];
-      const t0 = t + first.b * spb, t1 = t + (last.b + last.len) * spb + 0.15;
-      const src = ctx.createOscillator(); src.type = "sawtooth";
-      const sub = ctx.createOscillator(); sub.type = "square";
-      const gate = ctx.createGain(); gate.gain.value = 0.0001;
-      const fs = [0, 1, 2].map((k) => { const b = ctx.createBiquadFilter(); b.type = "bandpass"; b.Q.value = [6, 9, 11][k]; return b; });
-      const fg = [1, 0.55, 0.3].map((v) => { const g = ctx.createGain(); g.gain.value = v; return g; });
-      const lvl = ctx.createGain(); lvl.gain.value = voxLevel;
-      src.connect(gate); sub.connect(gate);
-      for (let k = 0; k < 3; k++) { gate.connect(fs[k]); fs[k].connect(fg[k]); fg[k].connect(lvl); }
-      lvl.connect(voxIn);
-      const hiss = ctx.createGain(); hiss.gain.value = 0.0001; hiss.connect(lvl);
-      const hissF = filt("highpass", 3500, 0.7, hiss);
-      noiseSrc(t0 - 0.08, t1, hissF);
-      for (const s of e.syl) {
-        const ts = t + s.b * spb, td = s.len * spb;
-        const f0 = mtof(s.accent ? 47 : 40) * (1 + 0.02 * Math.random());
-        src.frequency.setValueAtTime(f0 * (s.accent ? 1.12 : 1.04), ts);
-        src.frequency.exponentialRampToValueAtTime(f0 * 0.92, ts + td);
-        sub.frequency.setValueAtTime(f0 / 2, ts);
-        const vw = VOWELS[s.v] || VOWELS.a;
-        const start = s.pre === "w" || s.pre === "y" ? (s.pre === "w" ? VOWELS.u : VOWELS.i) : s.pre === "m" ? [250, 1000, 2200] : vw;
-        for (let k = 0; k < 3; k++) {
-          fs[k].frequency.setValueAtTime(start[k], ts);
-          fs[k].frequency.linearRampToValueAtTime(vw[k], ts + Math.min(0.08, td * 0.4));
-          if (s.v === "ai") fs[k].frequency.linearRampToValueAtTime(VOWELS.i[k], ts + td * 0.9);
-          if (s.post === "m" || s.post === "n") fs[k].frequency.linearRampToValueAtTime([260, 1100, 2300][k], ts + td * 0.95);
-        }
-        const peak = s.accent ? 0.9 : 0.7;
-        gate.gain.setValueAtTime(0.0001, ts);
-        gate.gain.linearRampToValueAtTime(peak, ts + (s.pre === "s" ? 0.07 : 0.025));
-        gate.gain.setValueAtTime(peak, ts + td * 0.8);
-        gate.gain.linearRampToValueAtTime(0.0001, ts + td * 0.98);
-        if (s.pre === "s") { hiss.gain.setValueAtTime(0.5, ts - 0.06); hiss.gain.linearRampToValueAtTime(0.0001, ts + 0.04); }
-        if (s.pre === "d" || s.post === "t") {
-          const at = s.post === "t" ? ts + td * 0.9 : ts;
-          hiss.gain.setValueAtTime(0.35, at); hiss.gain.exponentialRampToValueAtTime(0.0001, at + 0.03);
-        }
-      }
-      src.start(t0 - 0.01); sub.start(t0 - 0.01); src.stop(t1); sub.stop(t1);
+    brush(t, e) {
+      const g = chillGain(0.25);
+      const end = env(g, t, 0.26 * e.v, 0.006, 0.02, 0.2);
+      noiseSrc(t, end, filt("bandpass", 1900, 0.55, g));
+      const b = chillGain(0); const e2 = env(b, t, 0.12 * e.v, 0.002, 0.005, 0.08);
+      osc("triangle", 190, t, e2, b);
+    },
+    lhat(t, e) {
+      const g = chillGain(0.15);
+      const end = env(g, t, 0.09 * e.v, 0.002, 0.003, e.open ? 0.28 : 0.045);
+      noiseSrc(t, end, filt("highpass", 6500, 0.7, g));
+    },
+    swell(t, e, spb) {
+      // a soft breath of filtered noise leading into a section
+      const g = chillGain(0.6);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05 * e.v, t + 0.4);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + spb * 3);
+      const f = filt("bandpass", 600, 1.2, g); f.frequency.exponentialRampToValueAtTime(2400, t + spb * 3);
+      noiseSrc(t, t + spb * 3 + 0.1, f);
+    },
+    ep(t, e, spb) {
+      // a Rhodes-ish tine: a sine carrier FM'd by a sine at the same pitch, its brightness
+      // falling away fast, rolled a few ms per note when e.roll
+      const len = e.len * spb;
+      e.notes.forEach((m, k) => {
+        const ts = t + (e.roll ? k * 0.022 : 0);
+        const f = mtof(m);
+        const g = chillGain(e.lead ? 0.35 : 0.22);
+        const amp = (e.lead ? 0.2 : 0.085) * e.v;
+        const end = env(g, ts, amp, 0.004, Math.max(0.02, len * 0.35), len * 0.75 + 0.35);
+        const c = osc("sine", f, ts, end, g);
+        const mod = ctx.createOscillator(); mod.type = "sine"; mod.frequency.setValueAtTime(f, ts);
+        const mg = ctx.createGain();
+        mg.gain.setValueAtTime(f * 1.4, ts); mg.gain.exponentialRampToValueAtTime(f * 0.08, ts + 0.5);
+        mod.connect(mg); mg.connect(c.frequency); mod.start(ts); mod.stop(end);
+      });
+    },
+    warm(t, e, spb) {
+      const len = e.len * spb;
+      const g = chillGain(0.5);
+      const att = Math.min(1.6, len * 0.3);
+      const end = env(g, t, 0.085 * e.v, att, Math.max(0.05, len - att - 0.2), 1.4);
+      const lp = filt("lowpass", 950, 0.5, g);
+      for (const m of e.notes) for (const d of [-9, 9]) osc("triangle", mtof(m), t, end, lp, d);
+    },
+    sub(t, e, spb) {
+      const g = chillGain(0);
+      const end = env(g, t, 0.42 * e.v, 0.012, Math.max(0.02, e.len * spb * 0.75), 0.18);
+      const lp = filt("lowpass", 520, 0.7, g);
+      osc("sine", mtof(e.m), t, end, g);
+      osc("triangle", mtof(e.m), t, end, lp);
+    },
+    bell(t, e, spb) {
+      const f = mtof(e.m);
+      const g = chillGain(0.55);
+      const end = env(g, t, 0.11 * e.v, 0.003, 0.02, Math.max(1.2, e.len * spb * 0.9));
+      const c = osc("sine", f, t, end, g);
+      const mod = ctx.createOscillator(); mod.type = "sine"; mod.frequency.setValueAtTime(f * 3.5, t);
+      const mg = ctx.createGain();
+      mg.gain.setValueAtTime(f * 2.2, t); mg.gain.exponentialRampToValueAtTime(f * 0.05, t + 0.9);
+      mod.connect(mg); mg.connect(c.frequency); mod.start(t); mod.stop(end);
+    },
+    flute(t, e, spb) {
+      const len = e.len * spb;
+      const f = mtof(e.m);
+      const g = chillGain(0.45);
+      const end = env(g, t, 0.11 * e.v, 0.07, Math.max(0.02, len - 0.12), 0.25);
+      const lp = filt("lowpass", 2600, 0.6, g);
+      const vib = ctx.createOscillator(); const vg = ctx.createGain();
+      vib.frequency.value = 4.8; vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(len > 0.5 ? 12 : 0, t + Math.min(0.5, len));
+      vib.connect(vg); vib.start(t); vib.stop(end);
+      const a = osc("sine", f, t, end, lp); vg.connect(a.detune);
+      const b2 = ctx.createGain(); b2.gain.value = 0.18; b2.connect(lp);
+      const h = osc("triangle", f * 2, t, end, b2); vg.connect(h.detune);
+      // breath: a little band of noise at the note's start
+      const br = chillGain(0.3); env(br, t, 0.025 * e.v, 0.03, 0.04, 0.12);
+      noiseSrc(t, t + 0.3, filt("bandpass", Math.min(8000, f * 3), 2, br));
+    },
+    pluck(t, e, spb) {
+      const g = chillGain(e.soft ? 0.4 : 0.35);
+      const end = env(g, t, (e.soft ? 0.07 : 0.13) * e.v, 0.003, 0.02, Math.max(0.25, e.len * spb));
+      const lp = filt("lowpass", 3000, 1.5, g);
+      lp.frequency.setValueAtTime(3200, t); lp.frequency.exponentialRampToValueAtTime(500, t + 0.3);
+      osc("triangle", mtof(e.m), t, end, lp);
+      osc("sawtooth", mtof(e.m), t, end, lp, 5);
     },
   };
 
@@ -485,76 +650,14 @@ function createRack(ctx, out) {
 }
 
 // =====================================================================================
-// The voice: SpeechSynthesis, feature-detected, pitched down and timed to the beat.
-// =====================================================================================
-
-function createSpeech(deps) {
-  const synth = deps.speech !== undefined ? deps.speech
-    : (typeof window !== "undefined" && window.speechSynthesis ? window.speechSynthesis : null);
-  const Utter = deps.Utterance !== undefined ? deps.Utterance
-    : (typeof window !== "undefined" && typeof window.SpeechSynthesisUtterance === "function" ? window.SpeechSynthesisUtterance : null);
-  const timers = new Set();
-  let voice = null, said = 0;
-  function pickVoice() {
-    if (!synth || typeof synth.getVoices !== "function") return null;
-    let voices = [];
-    try { voices = synth.getVoices() || []; } catch { voices = []; }
-    if (!voices.length) return null;
-    const en = voices.filter((v) => /^en/i.test(v.lang || ""));
-    const pool = en.length ? en : voices;
-    const deep = pool.find((v) => /male|david|daniel|fred|alex|george|mark|guy|ralph|bruce|james/i.test(v.name || "") && !/female/i.test(v.name || ""));
-    return deep || pool[0];
-  }
-  return {
-    // usable() — a speech engine with at least one voice. Without one, the formant synth
-    // carries the words alone (louder).
-    usable() {
-      if (!synth || !Utter) return false;
-      if (!voice) voice = pickVoice();
-      return Boolean(voice);
-    },
-    sayAt(text, delayS, rate, volume) {
-      if (!this.usable() || !(volume > 0)) return;
-      const id = setTimeout(() => {
-        timers.delete(id);
-        if (typeof document !== "undefined" && document.hidden) return;
-        try {
-          if (synth.speaking) synth.cancel();   // a chop cuts the last one off — that is the point
-          const u = new Utter(text);
-          u.voice = voice;
-          u.pitch = 0.05;
-          u.rate = rate;
-          u.volume = Math.max(0, Math.min(1, volume));
-          synth.speak(u);
-          said++;
-        } catch { /* a speech engine that refuses is the same as none */ }
-      }, Math.max(0, delayS * 1000));
-      timers.add(id);
-    },
-    stop() {
-      for (const id of timers) clearTimeout(id);
-      timers.clear();
-      try { if (synth && (synth.speaking || synth.pending)) synth.cancel(); } catch { /* fine */ }
-    },
-    said: () => said,
-  };
-}
-
-// =====================================================================================
-// createAuraMusic({ getBus, volume, speech?, Utterance? }) -> the song player
+// createAuraMusic({ getBus, startBar? }) -> the song player
 //   getBus: audio.getBus (null until the AudioContext exists — asked on every play/pump)
-//   volume: () => 0..1, master x music with mute applied (for the SPEECH, which cannot be
-//           routed through the bus)
+//   startBar: the bar a song starts on (default 0; the offline WAV renderer starts mid-song)
 // =====================================================================================
 
 export function createAuraMusic(deps = {}) {
-  const speech = createSpeech(deps);
   let mode = null, bus = null, rack = null, songGain = null, comp = null;
   let timer = null, nextBar = 0, nextBarTime = 0, songStart = 0, spb = 0.5, bars = 0;
-
-  function volume() {
-    try { return typeof deps.volume === "function" ? deps.volume() : 1; } catch { return 1; }
-  }
 
   function pump() {
     if (!mode || !bus) return;
@@ -568,15 +671,12 @@ export function createAuraMusic(deps = {}) {
     let guard = 0;
     while (nextBarTime < now + LOOKAHEAD_S && guard++ < 4) {
       const events = scoreBar(mode, nextBar % bars);
-      const speechOk = mode === "swamp" && speech.usable();
-      const voxLevel = mode === "swamp" ? (speechOk ? 0.32 : 0.95) : 0;
       for (const e of events) {
         const t = nextBarTime + e.b * spb;
         if (t < now - 0.01) continue;
         const fn = rack.I[e.i];
         if (!fn) continue;
-        try { fn(t, e, spb, voxLevel); } catch { /* one bad voice never stops the song */ }
-        if (e.i === "vox" && speechOk) speech.sayAt(e.text, t - now, e.rate || 1, volume());
+        try { fn(t, e, spb); } catch { /* one bad voice never stops the song */ }
       }
       nextBar++;
       nextBarTime += spb * 4;
@@ -597,13 +697,15 @@ export function createAuraMusic(deps = {}) {
     bars = song.bars;
     songGain = ctx.createGain();
     songGain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    songGain.gain.exponentialRampToValueAtTime(0.9, ctx.currentTime + FADE_IN_S);
+    // a song started mid-way (the offline renderer) comes in at full level, no fade
+    if (deps.startBar > 0) songGain.gain.setValueAtTime(0.9, ctx.currentTime);
+    else songGain.gain.exponentialRampToValueAtTime(0.9, ctx.currentTime + FADE_IN_S);
     comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -12; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.2;
     songGain.connect(comp); comp.connect(b.music);
-    rack = createRack(ctx, songGain);
+    rack = createRack(ctx, songGain, next);
     songStart = ctx.currentTime + 0.12;
-    nextBar = 0;
+    nextBar = Math.max(0, deps.startBar | 0);
     nextBarTime = songStart;
     setBeatSource(() => (mode && bus ? { beat: Math.max(0, (bus.ctx.currentTime - songStart) / spb), bpm: song.bpm } : null));
     pump();
@@ -613,7 +715,6 @@ export function createAuraMusic(deps = {}) {
 
   function stop(immediate) {
     if (timer) { clearInterval(timer); timer = null; }
-    speech.stop();
     setBeatSource(null);
     if (!mode) return;
     const ctx = bus.ctx, g = songGain, r = rack, c = comp;
@@ -634,8 +735,6 @@ export function createAuraMusic(deps = {}) {
     stop: () => stop(false),
     current: () => mode,
     beat: () => (mode && bus ? (bus.ctx.currentTime - songStart) / spb : null),
-    speechUsable: () => speech.usable(),
-    spoken: () => speech.said(),
     dispose: () => stop(true),
   };
 }
@@ -651,13 +750,6 @@ export function createAuraMusicController(deps) {
   const { avatar, audio } = deps;
   const player = createAuraMusic({
     getBus: () => (audio && typeof audio.getBus === "function" ? audio.getBus() : null),
-    volume: () => {
-      if (!audio) return 0;
-      if (typeof audio.isMuted === "function" && audio.isMuted()) return 0;
-      const v = (k) => (typeof audio.getVolume === "function" ? audio.getVolume(k) : 1);
-      return v("master") * v("music");
-    },
-    speech: deps.speech, Utterance: deps.Utterance,
   });
   let pausedPlaceMusic = false, acc = 0;
   const listeners = new Set();

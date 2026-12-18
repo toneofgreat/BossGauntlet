@@ -2778,7 +2778,7 @@ if (smokeMode) {
     grantAll: () => DOOM_REWARD_IDS.map((id) => ({ id, r: avatarService.grantItem(id, "smoke") })),
     equip: (id) => avatarService.equip(id),
     music: () => (auraMusic ? Object.assign(auraMusic.state(), {
-      beat: auraMusic.player.beat(), speech: auraMusic.player.speechUsable(),
+      beat: auraMusic.player.beat(),
       hud: (() => { const b = document.getElementById("oof-aura-music"); return b ? { shown: b.style.display !== "none", text: b.textContent } : null; })(),
     }) : null),
   };
